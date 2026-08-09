@@ -1,0 +1,2478 @@
+openapi: 3.1.0
+jsonSchemaDialect: https://spec.openapis.org/oas/3.1/dialect/base
+info:
+  title: Unofficial Avanza Web API
+  version: 0.1.0-research.20260809
+  summary: Evidence-derived description of Avanza's undocumented web API
+  description: |
+    This is an unofficial, reverse-engineered research snapshot. Avanza does
+    not publish or support this API, and any route, field, or authentication
+    step may change without notice.
+
+    OpenAPI 3.1 is used for broad tooling compatibility. Authentication is a
+    stateful browser-session protocol, not OAuth: clients must retain the full
+    cookie jar and send `X-SecurityToken` when available. The named cookie
+    security schemes model representative required cookies; their descriptions
+    are normative because OpenAPI cannot model an arbitrary multi-cookie jar.
+
+    `x-evidence` values classify operations as `live-2026-08-09`,
+    `current-source`, `corroborated-current-source`, or `legacy-source`.
+    `x-availability: unknown` means the operation was extracted from source but
+    not exercised in this research. Trading operations affect real money.
+  contact:
+    name: Avanzarr research specification
+externalDocs:
+  description: Narrative wire specification, evidence, and safety constraints
+  url: ./avanza-api.md
+servers:
+  - url: https://www.avanza.se
+    description: Avanza production website
+tags:
+  - name: Authentication
+    description: Cookie seeding, BankID, TOTP, and session-establishment flows
+  - name: Public market data
+    description: Anonymous instrument discovery, quotes, depth, charts, and metadata
+  - name: Accounts
+    description: Authenticated account, position, transaction, and performance reads
+  - name: Trading reads
+    description: Authenticated order, deal, and trading-context reads
+  - name: Trading writes
+    description: Real-money order and stop-loss mutations; apply strict replay controls
+  - name: Streaming
+    description: Server-sent event subscriptions; Bayeux WebSocket details are in x-websocket
+  - name: Watchlists
+    description: Authenticated watchlist reads and mutations
+  - name: Savings
+    description: Fund trading and monthly-savings operations
+  - name: Alerts
+    description: Price-alert reads and mutations
+  - name: Additional source routes
+    description: Source-extracted routes with unknown current availability
+security:
+  - SessionCookie: []
+    SecurityToken: []
+x-research-snapshot: '2026-08-09'
+x-research-sources:
+  - repository: https://github.com/Qluxzz/avanza
+    revision: 05ef5c1dfb85583f33987c9723a7064c77c3fcbe
+  - repository: https://github.com/fhqvst/avanza
+    revision: 858772175db425fe594c4110f98f8af991e7c9b3
+  - repository: https://github.com/shaglund/go-avanza
+    revision: 4e19d3e4ec4efbccef2b19d302a3eb18e792804b
+  - repository: https://github.com/vmorsell/avanza-sdk-go
+    revision: 43f39025751c05ff73a85e708dadee4bfa9da2ca
+x-websocket:
+  evidence: legacy-source
+  url: wss://www.avanza.se/_push/cometd
+  protocol: Bayeux 1.0 JSON arrays over WebSocket
+  authentication: Handshake ext.subscriptionId contains pushSubscriptionId
+  channels:
+    - /quotes/{orderbookId}
+    - /orderdepths/{orderbookId}
+    - /trades/{orderbookId}
+    - /brokertradesummary/{orderbookId}
+    - /positions/{ids}
+    - /orders/{ids}
+    - /deals/{ids}
+    - /accounts/{id}
+x-legacy-route-inventory:
+  description: Superseded routes retained in the narrative specification
+  documentation: ./avanza-api.md#superseded-and-legacy-route-families
+
+paths:
+  /:
+    get:
+      tags: [Authentication]
+      summary: Seed the browser-session cookie jar
+      operationId: seedSessionCookies
+      x-mutation: false
+      security: []
+      x-evidence: current-source
+      responses:
+        '200':
+          description: HTML landing page; retain every Set-Cookie value
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/SetCookie'
+          content:
+            text/html:
+              schema:
+                type: string
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/authentication/v2/sessions/bankid:
+    post:
+      tags: [Authentication]
+      summary: Start a BankID QR authentication transaction
+      operationId: startBankId
+      x-mutation: false
+      security:
+        - BankIdCorrelationCookie: []
+        - {}
+      x-cookie-jar-required: true
+      x-evidence: current-source
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BankIdStartRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/BankIdStarted'
+        '202':
+          $ref: '#/components/responses/BankIdStarted'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/authentication/v2/sessions/bankid/restart:
+    post:
+      tags: [Authentication]
+      summary: Rotate the QR token for an outstanding BankID transaction
+      operationId: restartBankId
+      x-mutation: false
+      security:
+        - BankIdCorrelationCookie: []
+      x-cookie-jar-required: true
+      x-evidence: current-source
+      requestBody:
+        $ref: '#/components/requestBodies/EmptyJsonObject'
+      responses:
+        '200':
+          $ref: '#/components/responses/BankIdStarted'
+        '202':
+          $ref: '#/components/responses/BankIdStarted'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/authentication/v2/sessions/bankid/collect:
+    post:
+      tags: [Authentication]
+      summary: Poll a BankID transaction
+      operationId: collectBankId
+      x-mutation: false
+      security:
+        - BankIdCorrelationCookie: []
+      x-cookie-jar-required: true
+      x-evidence: current-source
+      requestBody:
+        $ref: '#/components/requestBodies/EmptyJsonObject'
+      responses:
+        '200':
+          $ref: '#/components/responses/BankIdCollected'
+        '202':
+          $ref: '#/components/responses/BankIdCollected'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /handla/order.html:
+    get:
+      tags: [Authentication]
+      summary: Prime trading-session cookies after selecting a BankID login
+      description: |
+        First GET the same-origin relative `loginPath` returned by a COMPLETE
+        BankID collect response. That dynamic path cannot be expressed safely
+        as an OpenAPI path template. Then call this operation and retain all
+        cookies before checking session info.
+      operationId: primeTradingSession
+      x-mutation: false
+      security:
+        - SessionCookie: []
+      x-cookie-jar-required: true
+      x-evidence: current-source
+      responses:
+        '200':
+          description: HTML trading page; retain every Set-Cookie value
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/SetCookie'
+          content:
+            text/html:
+              schema:
+                type: string
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/authentication/session/info/session:
+    get:
+      tags: [Authentication]
+      summary: Inspect the current session
+      operationId: getSessionInfo
+      x-mutation: false
+      security:
+        - {}
+        - SessionCookie: []
+          SecurityToken: []
+      x-cookie-jar-required: true
+      x-evidence: live-2026-08-09
+      responses:
+        '200':
+          description: Session state; anonymous calls return a logged-out user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionInfo'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/authentication/sessions/usercredentials:
+    post:
+      tags: [Authentication]
+      summary: Start username/password authentication
+      operationId: startTotpLogin
+      x-mutation: false
+      security: []
+      x-cookie-jar-required: true
+      x-evidence: corroborated-current-source
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserCredentialsRequest'
+      responses:
+        '200':
+          description: TOTP challenge or direct successful login
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/SetCookie'
+            X-SecurityToken:
+              $ref: '#/components/headers/SecurityToken'
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/TotpChallenge'
+                  - type: object
+                    required: [successfulLogin]
+                    properties:
+                      successfulLogin:
+                        $ref: '#/components/schemas/AuthenticatedSession'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/authentication/sessions/totp:
+    post:
+      tags: [Authentication]
+      summary: Complete a TOTP challenge
+      operationId: completeTotpLogin
+      x-mutation: false
+      security:
+        - MfaTransactionCookie: []
+      x-cookie-jar-required: true
+      x-evidence: corroborated-current-source
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TotpRequest'
+      responses:
+        '200':
+          description: Authenticated session metadata
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/SetCookie'
+            X-SecurityToken:
+              $ref: '#/components/headers/SecurityToken'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthenticatedSession'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/search/filtered-search:
+    post:
+      tags: [Public market data]
+      summary: Search for instruments
+      operationId: searchInstruments
+      x-mutation: false
+      security: []
+      x-evidence: current-source
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SearchRequest'
+      responses:
+        '200':
+          description: Search results
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchResponse'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/market-guide/stock/{orderbookId}:
+    get:
+      tags: [Public market data]
+      summary: Get a stock overview
+      operationId: getStock
+      x-mutation: false
+      security: []
+      x-evidence: live-2026-08-09
+      parameters:
+        - $ref: '#/components/parameters/OrderbookId'
+      responses:
+        '200':
+          description: Stock overview
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Stock'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/market-guide/certificate/{orderbookId}:
+    get:
+      tags: [Public market data]
+      summary: Get a certificate overview
+      operationId: getCertificate
+      x-mutation: false
+      security: []
+      x-evidence: current-source
+      parameters:
+        - $ref: '#/components/parameters/OrderbookId'
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonObject'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/market-guide/warrant/{orderbookId}:
+    get:
+      tags: [Public market data]
+      summary: Get a warrant overview
+      operationId: getWarrant
+      x-mutation: false
+      security: []
+      x-evidence: current-source
+      parameters:
+        - $ref: '#/components/parameters/OrderbookId'
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonObject'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/market-guide/stock/{orderbookId}/details:
+    get:
+      tags: [Public market data]
+      summary: Get extended stock and company details
+      operationId: getStockDetails
+      x-mutation: false
+      security: []
+      x-evidence: current-source
+      parameters:
+        - $ref: '#/components/parameters/OrderbookId'
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonObject'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/market-guide/certificate/{orderbookId}/details:
+    get:
+      tags: [Public market data]
+      summary: Get extended certificate details
+      operationId: getCertificateDetails
+      x-mutation: false
+      security: []
+      x-evidence: current-source
+      parameters:
+        - $ref: '#/components/parameters/OrderbookId'
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonObject'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/market-guide/warrant/{orderbookId}/details:
+    get:
+      tags: [Public market data]
+      summary: Get extended warrant details
+      operationId: getWarrantDetails
+      x-mutation: false
+      security: []
+      x-evidence: current-source
+      parameters:
+        - $ref: '#/components/parameters/OrderbookId'
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonObject'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/market-guide/stock/{orderbookId}/quote:
+    get:
+      tags: [Public market data]
+      summary: Get the latest stock quote
+      operationId: getStockQuote
+      x-mutation: false
+      security: []
+      x-evidence: live-2026-08-09
+      parameters:
+        - $ref: '#/components/parameters/OrderbookId'
+      responses:
+        '200':
+          description: Latest quote
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Quote'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/market-guide/stock/{orderbookId}/orderdepth:
+    get:
+      tags: [Public market data]
+      summary: Get a stock order-depth snapshot
+      operationId: getStockOrderDepth
+      x-mutation: false
+      security: []
+      x-evidence: live-2026-08-09
+      parameters:
+        - $ref: '#/components/parameters/OrderbookId'
+      responses:
+        '200':
+          description: Current order-depth snapshot
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderDepth'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/market-guide/stock/{orderbookId}/marketplace:
+    get:
+      tags: [Public market data]
+      summary: Get stock marketplace state and schedule
+      operationId: getStockMarketplace
+      x-mutation: false
+      security: []
+      x-evidence: current-source
+      parameters:
+        - $ref: '#/components/parameters/OrderbookId'
+      responses:
+        '200':
+          description: Marketplace state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Marketplace'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_push/market-offhours-price/latest/{orderbookId}:
+    get:
+      tags: [Public market data]
+      summary: Get the latest off-hours quote
+      operationId: getOffHoursPrice
+      x-mutation: false
+      security: []
+      x-evidence: current-source
+      parameters:
+        - $ref: '#/components/parameters/OrderbookId'
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonObject'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/price-chart/stock/{orderbookId}:
+    get:
+      tags: [Public market data]
+      summary: Get a stock OHLC chart
+      operationId: getStockPriceChart
+      x-mutation: false
+      security: []
+      x-evidence: live-2026-08-09
+      parameters:
+        - $ref: '#/components/parameters/OrderbookId'
+        - $ref: '#/components/parameters/TimePeriod'
+      responses:
+        '200':
+          description: Stock price chart
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockPriceChart'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/price-chart/stock/{orderbookId}/compare/{compareOrderbookId}:
+    get:
+      tags: [Public market data]
+      summary: Compare stock price charts
+      operationId: compareStockPriceCharts
+      x-mutation: false
+      security: []
+      x-evidence: current-source
+      parameters:
+        - $ref: '#/components/parameters/OrderbookId'
+        - $ref: '#/components/parameters/CompareOrderbookId'
+        - $ref: '#/components/parameters/TimePeriod'
+      responses:
+        '200':
+          description: Comparison price chart
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockPriceChart'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/price-chart/marketmaker/{orderbookId}:
+    get:
+      tags: [Public market data]
+      summary: Get OHLC and market-maker quotes
+      operationId: getMarketMakerPriceChart
+      x-mutation: false
+      security: []
+      x-evidence: current-source
+      parameters:
+        - $ref: '#/components/parameters/OrderbookId'
+        - $ref: '#/components/parameters/TimePeriod'
+      responses:
+        '200':
+          description: Market-maker chart
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MarketMakerPriceChart'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/market-guide/news/{orderbookId}:
+    get:
+      tags: [Public market data]
+      summary: Get instrument news
+      operationId: getInstrumentNews
+      x-mutation: false
+      security: []
+      x-evidence: current-source
+      parameters:
+        - $ref: '#/components/parameters/OrderbookId'
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonObject'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/market-guide/forum/{orderbookId}:
+    get:
+      tags: [Public market data]
+      summary: Get instrument forum posts
+      operationId: getInstrumentForum
+      x-mutation: false
+      security: []
+      x-evidence: current-source
+      parameters:
+        - $ref: '#/components/parameters/OrderbookId'
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonObject'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/account-overview/overview/categorizedAccounts:
+    get:
+      tags: [Accounts]
+      summary: Get categorized account overview
+      operationId: getAccountOverview
+      x-mutation: false
+      x-evidence: current-source
+      responses:
+        '200':
+          description: Categorized account overview
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountOverview'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/trading-critical/rest/accounts:
+    get:
+      tags: [Accounts]
+      summary: Get trading accounts and balances
+      operationId: getTradingAccounts
+      x-mutation: false
+      x-evidence: current-source
+      responses:
+        '200':
+          description: Trading accounts
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TradingAccount'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/position-data/positions/{urlParameterId}:
+    get:
+      tags: [Accounts]
+      summary: Get positions for one account
+      operationId: getAccountPositions
+      x-mutation: false
+      x-evidence: current-source
+      parameters:
+        - $ref: '#/components/parameters/UrlParameterId'
+      responses:
+        '200':
+          description: Account positions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountPositions'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/position-data/positions:
+    get:
+      tags: [Accounts]
+      summary: Get positions across all accounts
+      operationId: getAllAccountPositions
+      x-mutation: false
+      x-evidence: current-source
+      x-availability: unknown
+      responses:
+        '200':
+          description: Positions across accounts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountPositions'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/transactions/list:
+    get:
+      tags: [Accounts]
+      summary: Get transactions
+      operationId: getTransactions
+      x-mutation: false
+      x-evidence: current-source
+      parameters:
+        - $ref: '#/components/parameters/FromDate'
+        - $ref: '#/components/parameters/ToDate'
+        - $ref: '#/components/parameters/AccountIds'
+        - $ref: '#/components/parameters/MaxElements'
+        - $ref: '#/components/parameters/IncludeResult'
+        - $ref: '#/components/parameters/TransactionTypes'
+        - $ref: '#/components/parameters/Isin'
+      responses:
+        '200':
+          description: Transactions and applied filter
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionsResponse'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/account-performance/aggregatedAccountsValues:
+    post:
+      tags: [Accounts]
+      summary: Get account values on selected dates
+      operationId: getAggregatedAccountValues
+      x-mutation: false
+      x-evidence: current-source
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AggregatedValuesRequest'
+      responses:
+        '200':
+          description: Dated account values
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DatedValue'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/trading/rest/orders:
+    get:
+      tags: [Trading reads]
+      summary: Get current, fund, and cancelled orders
+      operationId: getOrders
+      x-mutation: false
+      x-evidence: current-source
+      responses:
+        '200':
+          description: Orders grouped by kind
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GetOrdersResponse'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/trading-critical/rest/order/find:
+    get:
+      tags: [Trading reads]
+      summary: Get one order
+      operationId: getOrder
+      x-mutation: false
+      x-evidence: current-source
+      parameters:
+        - $ref: '#/components/parameters/OrderIdQuery'
+        - $ref: '#/components/parameters/CustomerAccountIdQuery'
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonObject'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/trading-critical/rest/orderbook/{orderbookId}:
+    get:
+      tags: [Trading reads]
+      summary: Get trading parameters for an orderbook
+      operationId: getTradingOrderbook
+      x-mutation: false
+      x-evidence: current-source
+      parameters:
+        - $ref: '#/components/parameters/OrderbookId'
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonObject'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/trading-critical/rest/marketdata/{orderbookId}:
+    get:
+      tags: [Trading reads]
+      summary: Get trading-critical market data
+      operationId: getTradingMarketData
+      x-mutation: false
+      x-evidence: current-source
+      parameters:
+        - $ref: '#/components/parameters/OrderbookId'
+      responses:
+        '200':
+          description: Quote, order depth, and trades
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TradingMarketData'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/trading-critical/rest/order/validation/validate:
+    post:
+      tags: [Trading writes]
+      summary: Validate an order before placement
+      operationId: validateOrder
+      x-evidence: current-source
+      x-mutation: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ValidateOrderRequest'
+      responses:
+        '200':
+          description: Validation results
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidateOrderResponse'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/trading/preliminary-fee/preliminaryfee:
+    post:
+      tags: [Trading writes]
+      summary: Calculate preliminary order fees
+      operationId: getPreliminaryFee
+      x-evidence: current-source
+      x-mutation: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PreliminaryFeeRequest'
+      responses:
+        '200':
+          description: Preliminary fee calculation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreliminaryFeeResponse'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/trading-critical/rest/order/new:
+    post:
+      tags: [Trading writes]
+      summary: Place an order
+      operationId: placeOrder
+      x-evidence: current-source
+      x-mutation: true
+      x-retry-safe: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlaceOrderRequest'
+      responses:
+        '200':
+          description: Inspect orderRequestStatus for semantic success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderMutationResponse'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/trading-critical/rest/order/modify:
+    post:
+      tags: [Trading writes]
+      summary: Modify an order
+      operationId: modifyOrder
+      x-evidence: current-source
+      x-mutation: true
+      x-retry-safe: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModifyOrderRequest'
+      responses:
+        '200':
+          description: Inspect orderRequestStatus for semantic success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderMutationResponse'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/trading-critical/rest/order/delete:
+    post:
+      tags: [Trading writes]
+      summary: Cancel an order
+      operationId: deleteOrder
+      x-evidence: current-source
+      x-mutation: true
+      x-retry-safe: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeleteOrderRequest'
+      responses:
+        '200':
+          description: Inspect orderRequestStatus for semantic success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderMutationResponse'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/trading/stoploss/:
+    get:
+      tags: [Trading reads]
+      summary: Get all active stop-loss orders
+      operationId: getStopLossOrders
+      x-mutation: false
+      x-evidence: current-source
+      responses:
+        '200':
+          description: Active stop-loss orders
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/StopLossOrder'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/trading/stoploss/{accountUrlParameterId}/{stoplossOrderId}:
+    get:
+      tags: [Trading reads]
+      summary: Get one stop-loss order
+      operationId: getStopLossOrder
+      x-mutation: false
+      x-evidence: current-source
+      parameters:
+        - $ref: '#/components/parameters/AccountUrlParameterId'
+        - $ref: '#/components/parameters/StoplossOrderId'
+      responses:
+        '200':
+          description: Stop-loss order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StopLossOrder'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [Trading writes]
+      summary: Delete a stop-loss order
+      operationId: deleteStopLossOrder
+      x-evidence: current-source
+      x-mutation: true
+      x-retry-safe: false
+      parameters:
+        - $ref: '#/components/parameters/AccountUrlParameterId'
+        - $ref: '#/components/parameters/StoplossOrderId'
+      responses:
+        '200':
+          description: Deleted; reconcile by reading current stop-loss state
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/trading/stoploss/new:
+    post:
+      tags: [Trading writes]
+      summary: Create a stop-loss order
+      operationId: placeStopLossOrder
+      x-evidence: current-source
+      x-mutation: true
+      x-retry-safe: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlaceStopLossRequest'
+      responses:
+        '200':
+          description: Inspect status for semantic success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StopLossMutationResponse'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/trading/stoploss/modify:
+    post:
+      tags: [Trading writes]
+      summary: Modify a stop-loss order
+      operationId: modifyStopLossOrder
+      x-evidence: current-source
+      x-mutation: true
+      x-retry-safe: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModifyStopLossRequest'
+      responses:
+        '200':
+          description: Inspect status for semantic success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StopLossMutationResponse'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_push/order-depth-web-push/{orderbookId}:
+    get:
+      tags: [Streaming]
+      summary: Subscribe to order-depth SSE events
+      operationId: streamOrderDepth
+      x-mutation: false
+      x-evidence: current-source
+      x-streaming: server-sent-events
+      parameters:
+        - $ref: '#/components/parameters/OrderbookId'
+        - $ref: '#/components/parameters/LastEventId'
+        - $ref: '#/components/parameters/DoNotTouchSession'
+      responses:
+        '200':
+          description: SSE stream whose named event is ORDER_DEPTH
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: Standard SSE frames; data is an OrderDepthEventData JSON object
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_push/trading/orders/:
+    get:
+      tags: [Streaming]
+      summary: Subscribe to private order SSE events
+      operationId: streamOrders
+      x-mutation: false
+      x-evidence: current-source
+      x-streaming: server-sent-events
+      parameters:
+        - $ref: '#/components/parameters/LastEventId'
+        - $ref: '#/components/parameters/DoNotTouchSession'
+      responses:
+        '200':
+          description: SSE stream whose named event is ORDER
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: Standard SSE frames; data is an order JSON object
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_push/trading/stoploss/:
+    get:
+      tags: [Streaming]
+      summary: Subscribe to private stop-loss SSE events
+      operationId: streamStopLossOrders
+      x-mutation: false
+      x-evidence: current-source
+      x-streaming: server-sent-events
+      parameters:
+        - $ref: '#/components/parameters/LastEventId'
+        - $ref: '#/components/parameters/DoNotTouchSession'
+      responses:
+        '200':
+          description: SSE stream whose named event is STOPLOSS
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: Standard SSE frames; data is a stop-loss JSON object
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/account-performance/overview/chart/accounts/timeperiod:
+    post:
+      tags: [Additional source routes]
+      summary: Get an account-performance chart
+      operationId: getAccountPerformanceChart
+      x-mutation: false
+      x-evidence: current-source
+      x-availability: unknown
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scrambledAccountIds, timePeriod]
+              properties:
+                scrambledAccountIds:
+                  type: array
+                  items: {type: string}
+                timePeriod: {type: string}
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonObject'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/superloan/creditinfo/{creditType}:
+    get:
+      tags: [Additional source routes]
+      summary: Get credit information
+      operationId: getCreditInfo
+      x-mutation: false
+      x-evidence: current-source
+      x-availability: unknown
+      parameters:
+        - name: creditType
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [credited, uncredited]
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonObject'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/watchlist/watchlist:
+    get:
+      tags: [Watchlists]
+      summary: Get watchlists
+      operationId: getWatchlists
+      x-mutation: false
+      x-evidence: current-source
+      x-availability: unknown
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonArray'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/watchlist/watchlist/add/{watchlistId}/{instrumentId}:
+    post:
+      tags: [Watchlists]
+      summary: Add an instrument to a watchlist
+      operationId: addToWatchlist
+      x-evidence: current-source
+      x-availability: unknown
+      x-mutation: true
+      x-retry-safe: false
+      parameters:
+        - $ref: '#/components/parameters/WatchlistId'
+        - $ref: '#/components/parameters/InstrumentId'
+      responses:
+        '200':
+          description: Empty success; verify by reading watchlists
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/watchlist/watchlist/remove/{watchlistId}/{instrumentId}:
+    post:
+      tags: [Watchlists]
+      summary: Remove an instrument from a watchlist
+      operationId: removeFromWatchlist
+      x-evidence: current-source
+      x-availability: unknown
+      x-mutation: true
+      x-retry-safe: false
+      parameters:
+        - $ref: '#/components/parameters/WatchlistId'
+        - $ref: '#/components/parameters/InstrumentId'
+      responses:
+        '200':
+          description: Empty success; verify by reading watchlists
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/fund-guide/guide/{instrumentId}:
+    get:
+      tags: [Additional source routes]
+      summary: Get fund information
+      operationId: getFundInfo
+      x-mutation: false
+      x-evidence: current-source
+      x-availability: unknown
+      parameters:
+        - $ref: '#/components/parameters/InstrumentId'
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonObject'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/market-guide/stock/{instrumentId}/analysis:
+    get:
+      tags: [Additional source routes]
+      summary: Get stock analysis
+      operationId: getStockAnalysis
+      x-mutation: false
+      x-evidence: current-source
+      x-availability: unknown
+      parameters:
+        - $ref: '#/components/parameters/InstrumentId'
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonObject'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/market-etf/{instrumentId}/details:
+    get:
+      tags: [Additional source routes]
+      summary: Get ETF details
+      operationId: getEtfDetails
+      x-mutation: false
+      x-evidence: current-source
+      x-availability: unknown
+      parameters:
+        - $ref: '#/components/parameters/InstrumentId'
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonObject'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/insights-development/insights:
+    post:
+      tags: [Additional source routes]
+      summary: Get an account insights report
+      operationId: getInsightsReport
+      x-mutation: false
+      x-evidence: current-source
+      x-availability: unknown
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [timePeriod, accountIds]
+              properties:
+                timePeriod: {type: string}
+                accountIds:
+                  type: array
+                  items: {type: string}
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonObject'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_mobile/marketing/inspirationlist/:
+    get:
+      tags: [Additional source routes]
+      summary: List inspiration lists
+      operationId: getInspirationLists
+      x-mutation: false
+      deprecated: true
+      x-evidence: legacy-source
+      x-availability: unknown
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonArray'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_mobile/marketing/inspirationlist/{listId}:
+    get:
+      tags: [Additional source routes]
+      summary: Get one inspiration list
+      operationId: getInspirationList
+      x-mutation: false
+      deprecated: true
+      x-evidence: legacy-source
+      x-availability: unknown
+      parameters:
+        - name: listId
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonObject'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/trading/rest/deals:
+    get:
+      tags: [Trading reads]
+      summary: Get active or recent deals
+      operationId: getDeals
+      x-mutation: false
+      x-evidence: current-source
+      x-availability: unknown
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonObject'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/fund-guide/fund-order-page/buy:
+    post:
+      tags: [Trading writes]
+      summary: Place a fund buy order
+      operationId: buyFund
+      x-evidence: current-source
+      x-availability: unknown
+      x-mutation: true
+      x-retry-safe: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FundBuyRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonObject'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/fund-guide/fund-order-page/sell:
+    post:
+      tags: [Trading writes]
+      summary: Place a fund sell order
+      operationId: sellFund
+      x-evidence: current-source
+      x-availability: unknown
+      x-mutation: true
+      x-retry-safe: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FundSellRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonObject'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_mobile/transfer/monthly-savings/:
+    get:
+      tags: [Savings]
+      summary: Get all monthly savings
+      operationId: getMonthlySavings
+      x-mutation: false
+      deprecated: true
+      x-evidence: legacy-source
+      x-availability: unknown
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonObject'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_mobile/transfer/monthly-savings/{accountId}:
+    get:
+      tags: [Savings]
+      summary: Get monthly savings for an account
+      operationId: getAccountMonthlySavings
+      x-mutation: false
+      deprecated: true
+      x-evidence: legacy-source
+      x-availability: unknown
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonObject'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/transfer/monthly-savings/{accountId}:
+    post:
+      tags: [Savings]
+      summary: Create a monthly saving
+      operationId: createMonthlySaving
+      x-evidence: current-source
+      x-availability: unknown
+      x-mutation: true
+      x-retry-safe: false
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMonthlySavingRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonObject'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/transfer/monthly-savings/{accountId}/{savingId}/pause:
+    put:
+      tags: [Savings]
+      summary: Pause a monthly saving
+      operationId: pauseMonthlySaving
+      x-evidence: current-source
+      x-availability: unknown
+      x-mutation: true
+      x-retry-safe: false
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+        - $ref: '#/components/parameters/SavingId'
+      responses:
+        '200':
+          description: Source-observed response is the string OK
+          content:
+            application/json:
+              schema: {type: string}
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/transfer/monthly-savings/{accountId}/{savingId}/resume:
+    put:
+      tags: [Savings]
+      summary: Resume a monthly saving
+      operationId: resumeMonthlySaving
+      x-evidence: current-source
+      x-availability: unknown
+      x-mutation: true
+      x-retry-safe: false
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+        - $ref: '#/components/parameters/SavingId'
+      responses:
+        '200':
+          description: Source-observed response is the string OK
+          content:
+            application/json:
+              schema: {type: string}
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/transfer/monthly-savings/{accountId}/{savingId}/:
+    delete:
+      tags: [Savings]
+      summary: Delete a monthly saving
+      operationId: deleteMonthlySaving
+      x-evidence: current-source
+      x-availability: unknown
+      x-mutation: true
+      x-retry-safe: false
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+        - $ref: '#/components/parameters/SavingId'
+      responses:
+        '200':
+          description: Empty success; verify by reading monthly savings
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/contract-notes/documents/{urlParameterId}/{noteId}/note.pdf:
+    get:
+      tags: [Accounts]
+      summary: Download a contract note
+      operationId: downloadContractNote
+      x-mutation: false
+      x-evidence: current-source
+      x-availability: unknown
+      parameters:
+        - $ref: '#/components/parameters/UrlParameterId'
+        - $ref: '#/components/parameters/NoteId'
+      responses:
+        '200':
+          description: Contract-note PDF
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_cqbe/marketing/service/alert/{orderbookId}:
+    get:
+      tags: [Alerts]
+      summary: Get price alerts for an orderbook
+      operationId: getPriceAlerts
+      x-mutation: false
+      x-evidence: current-source
+      x-availability: unknown
+      parameters:
+        - $ref: '#/components/parameters/OrderbookId'
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonArray'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags: [Alerts]
+      summary: Create a price alert
+      operationId: createPriceAlert
+      x-evidence: current-source
+      x-availability: unknown
+      x-mutation: true
+      x-retry-safe: false
+      parameters:
+        - $ref: '#/components/parameters/OrderbookId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PriceAlertRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonArray'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_cqbe/marketing/service/alert/{orderbookId}/{alertId}:
+    delete:
+      tags: [Alerts]
+      summary: Delete a price alert
+      operationId: deletePriceAlert
+      x-evidence: current-source
+      x-availability: unknown
+      x-mutation: true
+      x-retry-safe: false
+      parameters:
+        - $ref: '#/components/parameters/OrderbookId'
+        - $ref: '#/components/parameters/AlertId'
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonArray'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /_api/customer-offer/currentoffers/:
+    get:
+      tags: [Additional source routes]
+      summary: Get current customer offers
+      operationId: getCustomerOffers
+      x-mutation: false
+      x-evidence: current-source
+      x-availability: unknown
+      responses:
+        '200':
+          $ref: '#/components/responses/JsonArray'
+        default:
+          $ref: '#/components/responses/Error'
+
+components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: csid
+      description: |
+        Representative authenticated-session cookie. A complete cookie jar is
+        required; current SSE source additionally checks `cstoken` and
+        `AZACSRF`, and other cookies may be required.
+    SecurityToken:
+      type: apiKey
+      in: header
+      name: X-SecurityToken
+      description: CSRF/security token, often equal to the AZACSRF cookie value
+    BankIdCorrelationCookie:
+      type: apiKey
+      in: cookie
+      name: AZAPERSISTENCE
+      description: |
+        Representative BankID correlation cookie. Preserve the complete cookie
+        jar across seed, start, collect, restart, and login selection calls.
+    MfaTransactionCookie:
+      type: apiKey
+      in: cookie
+      name: AZAMFATRANSACTION
+      description: Correlates the password step with TOTP completion
+
+  headers:
+    SetCookie:
+      description: One of possibly several session cookies; preserve all values
+      schema: {type: string}
+    SecurityToken:
+      description: CSRF/security token for subsequent requests
+      schema: {type: string, x-sensitive: true}
+
+  requestBodies:
+    EmptyJsonObject:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            maxProperties: 0
+
+  parameters:
+    OrderbookId:
+      name: orderbookId
+      in: path
+      required: true
+      description: Opaque listed-instrument/orderbook identifier
+      schema: {type: string, minLength: 1}
+    CompareOrderbookId:
+      name: compareOrderbookId
+      in: path
+      required: true
+      description: Opaque comparison orderbook identifier
+      schema: {type: string, minLength: 1}
+    InstrumentId:
+      name: instrumentId
+      in: path
+      required: true
+      description: Opaque instrument identifier
+      schema: {type: string, minLength: 1}
+    AccountId:
+      name: accountId
+      in: path
+      required: true
+      description: Opaque trading account identifier
+      schema: {type: string, minLength: 1}
+    UrlParameterId:
+      name: urlParameterId
+      in: path
+      required: true
+      description: Opaque account URL parameter identifier
+      schema: {type: string, minLength: 1}
+    AccountUrlParameterId:
+      name: accountUrlParameterId
+      in: path
+      required: true
+      description: Opaque account URL parameter identifier
+      schema: {type: string, minLength: 1}
+    StoplossOrderId:
+      name: stoplossOrderId
+      in: path
+      required: true
+      description: Opaque stop-loss ID; percent-encode characters such as caret
+      schema: {type: string, minLength: 1}
+    WatchlistId:
+      name: watchlistId
+      in: path
+      required: true
+      schema: {type: string, minLength: 1}
+    SavingId:
+      name: savingId
+      in: path
+      required: true
+      schema: {type: string, minLength: 1}
+    NoteId:
+      name: noteId
+      in: path
+      required: true
+      schema: {type: string, minLength: 1}
+    AlertId:
+      name: alertId
+      in: path
+      required: true
+      schema: {type: string, minLength: 1}
+    TimePeriod:
+      name: timePeriod
+      in: query
+      required: true
+      schema:
+        $ref: '#/components/schemas/TimePeriod'
+    FromDate:
+      name: from
+      in: query
+      required: true
+      schema: {type: string, format: date}
+    ToDate:
+      name: to
+      in: query
+      required: true
+      schema: {type: string, format: date}
+    AccountIds:
+      name: accountIds
+      in: query
+      required: false
+      description: Repeat the query parameter once per account URL parameter ID
+      style: form
+      explode: true
+      schema:
+        type: array
+        items: {type: string}
+    MaxElements:
+      name: maxElements
+      in: query
+      required: false
+      schema: {type: integer, minimum: 1}
+    IncludeResult:
+      name: includeResult
+      in: query
+      required: false
+      schema: {type: boolean, default: false}
+    TransactionTypes:
+      name: transactionTypes
+      in: query
+      required: false
+      description: Legacy comma-separated transaction detail types
+      schema: {type: string}
+    Isin:
+      name: isin
+      in: query
+      required: false
+      schema: {type: string}
+    OrderIdQuery:
+      name: orderId
+      in: query
+      required: true
+      schema: {type: string, minLength: 1}
+    CustomerAccountIdQuery:
+      name: cAccountId
+      in: query
+      required: true
+      schema: {type: string, minLength: 1}
+    LastEventId:
+      name: Last-Event-ID
+      in: header
+      required: false
+      schema: {type: string}
+    DoNotTouchSession:
+      name: aza-do-not-touch-session
+      in: header
+      required: true
+      schema: {type: string, const: 'true'}
+
+  responses:
+    Error:
+      description: Non-2xx response; the error envelope is not stable
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/JsonObject'
+        text/plain:
+          schema: {type: string}
+    JsonObject:
+      description: Source-observed JSON object whose detailed shape remains drift-prone
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/JsonObject'
+    JsonArray:
+      description: Source-observed JSON array whose item shape remains drift-prone
+      content:
+        application/json:
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/JsonObject'
+    BankIdStarted:
+      description: BankID transaction started or QR token refreshed
+      headers:
+        Set-Cookie:
+          $ref: '#/components/headers/SetCookie'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/BankIdStartResponse'
+    BankIdCollected:
+      description: Current BankID transaction state
+      headers:
+        Set-Cookie:
+          $ref: '#/components/headers/SetCookie'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/BankIdCollectResponse'
+
+  schemas:
+    JsonObject:
+      type: object
+      additionalProperties: true
+
+    BankIdStartRequest:
+      type: object
+      additionalProperties: false
+      required: [method, returnScheme]
+      properties:
+        method: {type: string, const: QR_START}
+        returnScheme: {type: string, const: 'NULL'}
+
+    BankIdStartResponse:
+      type: object
+      required: [transactionId, expires, qrToken]
+      properties:
+        transactionId: {type: string, readOnly: true, x-sensitive: true}
+        expires: {type: string}
+        qrToken: {type: string, readOnly: true, x-sensitive: true}
+      additionalProperties: true
+
+    BankIdCollectResponse:
+      type: object
+      required: [transactionId, state]
+      properties:
+        name: {type: string}
+        transactionId: {type: string, readOnly: true, x-sensitive: true}
+        state:
+          type: string
+          enum: [OUTSTANDING_TRANSACTION, COMPLETE, FAILED]
+        hintCode: {type: string}
+        hint: {type: string}
+        rfa: {type: string}
+        identificationNumber: {type: string, readOnly: true, x-sensitive: true}
+        logins:
+          type: array
+          items:
+            $ref: '#/components/schemas/BankIdLogin'
+        recommendedTargetCustomers:
+          type: array
+          items: {}
+        poa:
+          type: object
+          additionalProperties: true
+      additionalProperties: true
+
+    BankIdLogin:
+      type: object
+      required: [customerId, username, loginPath]
+      properties:
+        customerId: {type: string, readOnly: true, x-sensitive: true}
+        username: {type: string, readOnly: true, x-sensitive: true}
+        accounts:
+          type: array
+          items:
+            type: object
+            properties:
+              accountName: {type: string}
+              accountType: {type: string}
+            additionalProperties: true
+        loginPath:
+          type: string
+          pattern: ^/
+          readOnly: true
+          x-sensitive: true
+          description: Follow only after validating it is a same-origin relative path
+      additionalProperties: true
+
+    SessionInfo:
+      type: object
+      required: [invalidSessionId, user]
+      properties:
+        invalidSessionId: {type: string}
+        user:
+          $ref: '#/components/schemas/SessionUser'
+      additionalProperties: true
+
+    SessionUser:
+      type: object
+      required: [loggedIn]
+      properties:
+        loggedIn: {type: boolean}
+        greetingName: {type: string}
+        pushSubscriptionId: {type: string, readOnly: true, x-sensitive: true}
+        pushBaseUrl: {type: string}
+        securityToken: {type: string, readOnly: true, x-sensitive: true}
+        company: {type: boolean}
+        minor: {type: boolean}
+        customerGroup: {type: string}
+        start: {type: boolean}
+        id: {type: string, readOnly: true, x-sensitive: true}
+      additionalProperties: true
+
+    UserCredentialsRequest:
+      type: object
+      additionalProperties: false
+      required: [username, password, maxInactiveMinutes]
+      properties:
+        username: {type: string, minLength: 1, writeOnly: true}
+        password: {type: string, minLength: 1, writeOnly: true}
+        maxInactiveMinutes:
+          type: integer
+          minimum: 30
+          maximum: 1440
+
+    TotpChallenge:
+      type: object
+      required: [twoFactorLogin]
+      properties:
+        twoFactorLogin:
+          type: object
+          required: [transactionId, method]
+          properties:
+            transactionId: {type: string, readOnly: true, x-sensitive: true}
+            method: {type: string, const: TOTP}
+          additionalProperties: true
+      additionalProperties: true
+
+    TotpRequest:
+      type: object
+      additionalProperties: false
+      required: [method, totpCode]
+      properties:
+        method: {type: string, const: TOTP}
+        totpCode:
+          type: string
+          pattern: ^[0-9]{6}$
+          writeOnly: true
+
+    AuthenticatedSession:
+      type: object
+      required: [authenticationSession, pushSubscriptionId, customerId]
+      properties:
+        authenticationSession: {type: string, readOnly: true, x-sensitive: true}
+        pushSubscriptionId: {type: string, readOnly: true, x-sensitive: true}
+        customerId: {type: string, readOnly: true, x-sensitive: true}
+        registrationComplete: {type: boolean}
+      additionalProperties: true
+
+    SearchRequest:
+      type: object
+      required: [query, searchFilter, pagination]
+      properties:
+        query: {type: string, minLength: 1}
+        searchFilter:
+          type: object
+          required: [types]
+          properties:
+            types:
+              type: array
+              items:
+                $ref: '#/components/schemas/InstrumentType'
+        screenSize: {type: string, default: DESKTOP}
+        originPath: {type: string, default: /hem/hem.html}
+        originPlatform: {type: string, default: PWA}
+        searchSessionId: {type: string, format: uuid}
+        pagination:
+          type: object
+          required: [from, size]
+          properties:
+            from: {type: integer, minimum: 0, default: 0}
+            size: {type: integer, minimum: 1, default: 30}
+      additionalProperties: true
+
+    InstrumentType:
+      type: string
+      enum:
+        - STOCK
+        - FUND
+        - BOND
+        - OPTION
+        - FUTURE_FORWARD
+        - CERTIFICATE
+        - WARRANT
+        - EXCHANGE_TRADED_FUND
+        - INDEX
+        - PREMIUM_BOND
+        - SUBSCRIPTION_OPTION
+        - EQUITY_LINKED_BOND
+        - CONVERTIBLE
+
+    SearchResponse:
+      type: object
+      required: [totalNumberOfHits, hits]
+      properties:
+        totalNumberOfHits: {type: integer}
+        hits:
+          type: array
+          items:
+            $ref: '#/components/schemas/SearchHit'
+        searchQuery: {type: string}
+        facets: {$ref: '#/components/schemas/JsonObject'}
+        pagination: {$ref: '#/components/schemas/JsonObject'}
+      additionalProperties: true
+
+    SearchHit:
+      type: object
+      properties:
+        type: {type: string}
+        title: {type: string}
+        description: {type: string}
+        flagCode: {type: string}
+        orderBookId: {type: string}
+        urlSlugName: {type: string}
+        tradeable: {type: boolean}
+        sellable: {type: boolean}
+        buyable: {type: boolean}
+        price: {$ref: '#/components/schemas/JsonObject'}
+        marketPlaceName: {type: string}
+      additionalProperties: true
+
+    Stock:
+      type: object
+      required: [orderbookId, name, isin, instrumentId, listing, marketPlace, quote, type]
+      properties:
+        orderbookId: {type: string}
+        name: {type: string}
+        isin: {type: string}
+        instrumentId: {type: string}
+        sectors:
+          type: array
+          items: {$ref: '#/components/schemas/JsonObject'}
+        tradable: {type: string}
+        listing: {$ref: '#/components/schemas/JsonObject'}
+        marketPlace: {$ref: '#/components/schemas/Marketplace'}
+        historicalClosingPrices: {$ref: '#/components/schemas/JsonObject'}
+        keyIndicators: {$ref: '#/components/schemas/JsonObject'}
+        quote: {$ref: '#/components/schemas/Quote'}
+        type: {type: string}
+      additionalProperties: true
+
+    Quote:
+      type: object
+      properties:
+        buy: {type: number}
+        sell: {type: number}
+        last: {type: number}
+        highest: {type: number}
+        lowest: {type: number}
+        change: {type: number}
+        changePercent: {type: number}
+        spread: {type: number}
+        timeOfLast: {type: integer, format: int64}
+        totalValueTraded: {type: number}
+        totalVolumeTraded: {type: number}
+        updated: {type: integer, format: int64}
+        volumeWeightedAveragePrice: {type: number}
+        isRealTime: {type: boolean}
+      additionalProperties: true
+
+    Marketplace:
+      type: object
+      properties:
+        marketOpen: {type: boolean}
+        timeLeftMs: {type: integer, format: int64}
+        openingTime: {type: string}
+        todayClosingTime: {type: string}
+        normalClosingTime: {type: string}
+        currentStatus: {type: string}
+        marketStateSchedule:
+          type: array
+          items: {$ref: '#/components/schemas/JsonObject'}
+      additionalProperties: true
+
+    OrderDepth:
+      type: object
+      required: [receivedTime, levels]
+      properties:
+        receivedTime: {type: integer, format: int64}
+        levels:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderDepthLevel'
+        marketMakerExpected: {type: boolean}
+      additionalProperties: true
+
+    OrderDepthLevel:
+      type: object
+      properties:
+        buySide: {$ref: '#/components/schemas/OrderSideLevel'}
+        sellSide: {$ref: '#/components/schemas/OrderSideLevel'}
+        buyPrice: {type: number}
+        buyVolume: {type: number}
+        sellPrice: {type: number}
+        sellVolume: {type: number}
+      additionalProperties: true
+
+    OrderSideLevel:
+      type: object
+      properties:
+        price: {type: number}
+        volume: {type: number}
+        priceString: {type: string}
+      additionalProperties: true
+
+    TimePeriod:
+      type: string
+      enum: [today, one_week, one_month, three_months, six_months, this_year, one_year, infinity]
+
+    OhlcBar:
+      type: object
+      required: [timestamp, open, close, low, high, totalVolumeTraded]
+      properties:
+        timestamp: {type: integer, format: int64}
+        open: {type: number}
+        close: {type: number}
+        low: {type: number}
+        high: {type: number}
+        totalVolumeTraded: {type: integer, format: int64}
+      additionalProperties: true
+
+    PriceChartMetadata:
+      type: object
+      properties:
+        resolution:
+          type: object
+          properties:
+            chartResolution: {type: string}
+            availableResolutions:
+              type: array
+              items: {type: string}
+          additionalProperties: true
+      additionalProperties: true
+
+    StockPriceChart:
+      type: object
+      required: [ohlc, metadata, from, to]
+      properties:
+        ohlc:
+          type: array
+          items: {$ref: '#/components/schemas/OhlcBar'}
+        metadata: {$ref: '#/components/schemas/PriceChartMetadata'}
+        from: {type: string}
+        to: {type: string}
+        previousClosingPrice: {type: number}
+      additionalProperties: true
+
+    MarketMakerPriceChart:
+      allOf:
+        - $ref: '#/components/schemas/StockPriceChart'
+        - type: object
+          properties:
+            marketMaker:
+              type: array
+              items:
+                type: object
+                properties:
+                  buy: {type: [number, 'null']}
+                  sell: {type: [number, 'null']}
+                  timestamp: {type: integer, format: int64}
+                additionalProperties: true
+
+    Money:
+      type: object
+      properties:
+        value: {type: number}
+        unit: {type: string}
+        unitType: {type: string}
+        decimalPrecision: {type: integer}
+      additionalProperties: true
+
+    AccountOverview:
+      type: object
+      required: [categories, accounts, loans]
+      properties:
+        categories:
+          type: array
+          items: {$ref: '#/components/schemas/JsonObject'}
+        accounts:
+          type: array
+          items: {$ref: '#/components/schemas/Account'}
+        loans:
+          type: array
+          items: {$ref: '#/components/schemas/JsonObject'}
+      additionalProperties: true
+
+    Account:
+      type: object
+      required: [id, type, urlParameterId]
+      properties:
+        id: {type: string}
+        categoryId: {type: string}
+        balance: {$ref: '#/components/schemas/Money'}
+        totalValue: {$ref: '#/components/schemas/Money'}
+        buyingPower: {$ref: '#/components/schemas/Money'}
+        type: {type: string}
+        status: {type: string}
+        urlParameterId: {type: string}
+        owner: {type: boolean}
+      additionalProperties: true
+
+    TradingAccount:
+      type: object
+      required: [accountId, accountType, urlParameterId]
+      properties:
+        name: {type: string}
+        accountId: {type: string}
+        accountTypeName: {type: string}
+        accountType: {type: string}
+        availableForPurchase: {type: number}
+        availableForPurchaseWithoutCredit: {type: number}
+        availableCredit: {type: number}
+        hasCredit: {type: boolean}
+        isTradable: {type: boolean}
+        isShortSellable: {type: boolean}
+        urlParameterId: {type: string}
+      additionalProperties: true
+
+    AccountPositions:
+      type: object
+      properties:
+        withOrderbook:
+          type: array
+          items: {$ref: '#/components/schemas/JsonObject'}
+        withoutOrderbook:
+          type: array
+          items: {}
+        cashPositions:
+          type: array
+          items: {$ref: '#/components/schemas/JsonObject'}
+        withCreditAccount: {type: boolean}
+      additionalProperties: true
+
+    TransactionsResponse:
+      type: object
+      required: [transactions, transactionsAfterFiltering, firstTransactionDate]
+      properties:
+        transactions:
+          type: array
+          items: {$ref: '#/components/schemas/JsonObject'}
+        transactionsAfterFiltering: {type: integer}
+        transactionsFilter: {type: [object, 'null'], additionalProperties: true}
+        firstTransactionDate: {type: string}
+      additionalProperties: true
+
+    AggregatedValuesRequest:
+      type: object
+      additionalProperties: false
+      required: [encryptedAccountIds, dates]
+      properties:
+        encryptedAccountIds:
+          type: array
+          minItems: 1
+          items: {type: string, minLength: 1}
+        dates:
+          type: array
+          minItems: 1
+          items: {type: string, format: date}
+
+    DatedValue:
+      type: object
+      required: [date, value]
+      properties:
+        date: {type: string, format: date}
+        value: {$ref: '#/components/schemas/Money'}
+      additionalProperties: true
+
+    OrderSide:
+      type: string
+      enum: [BUY, SELL]
+
+    OrderCondition:
+      type: string
+      enum: [NORMAL, FILL_OR_KILL]
+
+    OrderMetadata:
+      type: object
+      properties:
+        orderEntryMode: {type: string}
+        hasTouchedPrice: {type: string}
+      additionalProperties: true
+
+    PlaceOrderRequest:
+      type: object
+      required: [requestId, price, volume, accountId, side, orderbookId, condition]
+      properties:
+        isDividendReinvestment: {type: boolean, default: false}
+        requestId: {type: string, format: uuid}
+        orderRequestParameters: {}
+        price: {type: number, exclusiveMinimum: 0}
+        volume: {type: integer, minimum: 1}
+        openVolume: {}
+        accountId: {type: string, minLength: 1}
+        side: {$ref: '#/components/schemas/OrderSide'}
+        orderbookId: {type: string, minLength: 1}
+        validUntil: {type: [string, 'null'], format: date}
+        metadata: {$ref: '#/components/schemas/OrderMetadata'}
+        condition: {$ref: '#/components/schemas/OrderCondition'}
+      additionalProperties: true
+
+    ValidateOrderRequest:
+      allOf:
+        - $ref: '#/components/schemas/PlaceOrderRequest'
+        - type: object
+          required: [isin, currency, marketPlace]
+          properties:
+            isin: {type: string, minLength: 1}
+            currency: {type: string, minLength: 1}
+            marketPlace: {type: string, minLength: 1}
+
+    ValidateOrderResponse:
+      type: object
+      properties:
+        commissionWarning: {$ref: '#/components/schemas/ValidationResult'}
+        employeeValidation: {$ref: '#/components/schemas/ValidationResult'}
+        largeInScaleWarning: {$ref: '#/components/schemas/ValidationResult'}
+        orderValueLimitWarning: {$ref: '#/components/schemas/ValidationResult'}
+        priceRampingWarning: {$ref: '#/components/schemas/ValidationResult'}
+        canadaOddLotWarning: {$ref: '#/components/schemas/ValidationResult'}
+      additionalProperties: true
+
+    ValidationResult:
+      type: object
+      required: [valid]
+      properties:
+        valid: {type: boolean}
+      additionalProperties: true
+
+    PreliminaryFeeRequest:
+      type: object
+      additionalProperties: false
+      required: [accountId, orderbookId, price, volume, side]
+      properties:
+        accountId: {type: string, minLength: 1}
+        orderbookId: {type: string, minLength: 1}
+        price: {type: string, pattern: '^[0-9]+(?:[.][0-9]+)?$'}
+        volume: {type: string, pattern: '^[1-9][0-9]*$'}
+        side: {$ref: '#/components/schemas/OrderSide'}
+
+    PreliminaryFeeResponse:
+      type: object
+      properties:
+        commission: {type: string}
+        marketFees: {type: string}
+        totalFees: {type: string}
+        totalSum: {type: string}
+        totalSumWithoutFees: {type: string}
+        orderbookCurrency: {type: string}
+        transactionTax: {type: [string, 'null']}
+        currencyExchangeFee: {$ref: '#/components/schemas/JsonObject'}
+        campaign: {type: [string, 'null']}
+      additionalProperties: true
+
+    ModifyOrderRequest:
+      type: object
+      required: [orderId, price, volume, accountId]
+      properties:
+        orderId: {type: string, minLength: 1}
+        price: {type: number, exclusiveMinimum: 0}
+        volume: {type: integer, minimum: 1}
+        openVolume: {}
+        accountId: {type: string, minLength: 1}
+        validUntil: {type: [string, 'null'], format: date}
+        metadata: {}
+      additionalProperties: true
+
+    DeleteOrderRequest:
+      type: object
+      additionalProperties: false
+      required: [accountId, orderId]
+      properties:
+        accountId: {type: string, minLength: 1}
+        orderId: {type: string, minLength: 1}
+
+    OrderMutationResponse:
+      type: object
+      required: [orderRequestStatus, message]
+      properties:
+        orderRequestStatus:
+          type: string
+          enum: [SUCCESS, ERROR]
+        message: {type: string}
+        parameters:
+          type: array
+          items: {type: string}
+        orderId: {type: string}
+      additionalProperties: true
+
+    GetOrdersResponse:
+      type: object
+      properties:
+        orders:
+          type: array
+          items: {$ref: '#/components/schemas/JsonObject'}
+        fundOrders:
+          type: array
+          items: {}
+        cancelledOrders:
+          type: array
+          items: {}
+      additionalProperties: true
+
+    TradingMarketData:
+      type: object
+      properties:
+        quote: {$ref: '#/components/schemas/JsonObject'}
+        orderDepth: {$ref: '#/components/schemas/OrderDepth'}
+        trades:
+          type: array
+          items: {}
+      additionalProperties: true
+
+    StopLossTrigger:
+      type: object
+      required: [type, value, valueType, validUntil, triggerOnMarketMakerQuote]
+      properties:
+        type:
+          type: string
+          enum: [LESS_OR_EQUAL, MORE_OR_EQUAL]
+        value: {type: number, exclusiveMinimum: 0}
+        valueType:
+          type: string
+          enum: [MONETARY, PERCENTAGE]
+        validUntil: {type: string, format: date}
+        triggerOnMarketMakerQuote: {type: boolean}
+      additionalProperties: false
+
+    StopLossOrderEvent:
+      type: object
+      required: [type, price, volume, validDays, priceType, shortSellingAllowed]
+      properties:
+        type: {$ref: '#/components/schemas/OrderSide'}
+        price: {type: number, exclusiveMinimum: 0}
+        volume: {type: integer, minimum: 1}
+        validDays: {type: integer, minimum: 1}
+        priceType:
+          type: string
+          enum: [MONETARY, PERCENTAGE]
+        shortSellingAllowed: {type: boolean}
+      additionalProperties: false
+
+    PlaceStopLossRequest:
+      type: object
+      additionalProperties: false
+      required: [parentStopLossId, accountId, orderBookId, stopLossTrigger, stopLossOrderEvent]
+      properties:
+        parentStopLossId: {type: string}
+        accountId: {type: string, minLength: 1}
+        orderBookId:
+          type: string
+          minLength: 1
+          description: Capital B is intentional for stop-loss requests
+        stopLossTrigger: {$ref: '#/components/schemas/StopLossTrigger'}
+        stopLossOrderEvent: {$ref: '#/components/schemas/StopLossOrderEvent'}
+
+    ModifyStopLossRequest:
+      allOf:
+        - $ref: '#/components/schemas/PlaceStopLossRequest'
+        - type: object
+          required: [stoplossOrderId, triggerAllChildren]
+          properties:
+            stoplossOrderId: {type: string, minLength: 1}
+            triggerAllChildren: {type: boolean}
+
+    StopLossMutationResponse:
+      type: object
+      required: [status, stoplossOrderId]
+      properties:
+        status:
+          type: string
+          enum: [SUCCESS, ERROR]
+        stoplossOrderId: {type: string}
+      additionalProperties: true
+
+    StopLossOrder:
+      type: object
+      required: [id, status, account, orderbook]
+      properties:
+        id: {type: string}
+        status: {type: string}
+        account: {$ref: '#/components/schemas/JsonObject'}
+        orderbook: {$ref: '#/components/schemas/JsonObject'}
+        message: {type: string}
+        trigger: {$ref: '#/components/schemas/JsonObject'}
+        order: {$ref: '#/components/schemas/JsonObject'}
+        editable: {type: boolean}
+        deletable: {type: boolean}
+      additionalProperties: true
+
+    FundBuyRequest:
+      type: object
+      additionalProperties: false
+      required: [orderbookId, accountId, amount]
+      properties:
+        orderbookId: {type: string, minLength: 1}
+        accountId: {type: string, minLength: 1}
+        amount: {type: number, exclusiveMinimum: 0}
+
+    FundSellRequest:
+      type: object
+      additionalProperties: false
+      required: [orderbookId, accountId, volume]
+      properties:
+        orderbookId: {type: string, minLength: 1}
+        accountId: {type: string, minLength: 1}
+        volume: {type: number, exclusiveMinimum: 0}
+
+    CreateMonthlySavingRequest:
+      type: object
+      additionalProperties: false
+      required: [amount, autogiro, fundDistribution]
+      properties:
+        amount: {type: integer, minimum: 100}
+        autogiro:
+          type: object
+          additionalProperties: false
+          required: [dayOfMonth, externalClearingAndAccount]
+          properties:
+            dayOfMonth: {type: integer, minimum: 1, maximum: 31}
+            externalClearingAndAccount: {type: string, writeOnly: true}
+        fundDistribution:
+          type: object
+          additionalProperties: false
+          required: [dayOfMonth, fundDistributions]
+          properties:
+            dayOfMonth: {type: integer, minimum: 1, maximum: 31}
+            fundDistributions:
+              type: object
+              additionalProperties:
+                type: integer
+                minimum: 0
+                maximum: 100
+
+    PriceAlertRequest:
+      type: object
+      additionalProperties: false
+      required: [price, validUntil, notification, email, sms]
+      properties:
+        price: {type: number}
+        validUntil: {type: string, format: date}
+        notification: {type: boolean}
+        email: {type: boolean}
+        sms: {type: boolean}

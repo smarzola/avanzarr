@@ -142,7 +142,7 @@ The goal is complete only when:
 
 ## Milestones
 
-- [ ] Milestone 1: Secure session and fixed-operation core
+- [x] Milestone 1: Secure session and fixed-operation core
 - [ ] Milestone 2: Complete read-only and write-enabled CLI
 - [ ] Milestone 3: Public research documentation and source-only CI
 
@@ -185,7 +185,14 @@ cargo clippy --locked --lib -- -D warnings
 cargo clippy --locked --lib --features write -- -D warnings
 ```
 
-Status: Not started.
+Status: Complete on 2026-08-09. `cargo fmt --check`, locked default and
+write-feature tests, locked default and write-feature clippy with `-D warnings`,
+the all-target/all-feature clippy pass, and `git diff --check` passed. The final
+matrix ran 23 default library tests plus 2 specification-contract tests and 24
+write-feature library tests plus the same 2 contract tests. The retained reviewer
+required three rounds: request path boundaries, body bounds, explicit mutation
+classification, and deterministic auth orchestration were repaired in round one;
+empty path identifiers were repaired in round two; round three returned `CLEAN`.
 
 ## Milestone 2: Complete read-only and write-enabled CLI
 
