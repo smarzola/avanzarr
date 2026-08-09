@@ -144,7 +144,7 @@ The goal is complete only when:
 
 - [x] Milestone 1: Secure session and fixed-operation core
 - [x] Milestone 2: Complete read-only and write-enabled CLI
-- [ ] Milestone 3: Public research documentation and source-only CI
+- [x] Milestone 3: Public research documentation and source-only CI
 
 ### Checkpoint protocol
 
@@ -252,7 +252,14 @@ npx --yes @redocly/cli lint --config redocly.yaml docs/avanza-api.openapi.yaml
 git diff --check
 ```
 
-Status: Not started.
+Status: Complete on 2026-08-09. Formatting, strict default and write-feature
+clippy, Rust 1.88 checks, release builds, Redocly 2.46.0 validation,
+`git diff --check`, and local Markdown link checks passed. The locked test matrix
+passed with 36 default library tests, 6 CLI tests, and 2 contract tests; the
+write build passed 37 library tests, 6 CLI tests, and 2 contract tests. The
+retained reviewer required SSE content negotiation, output preflight before
+authentication and network I/O, and corrections to write-boundary and repeated
+parameter documentation. After repair, round two returned `CLEAN`.
 
 ## Final verification and publication
 

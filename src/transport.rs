@@ -33,6 +33,12 @@ pub struct OperationInput {
     pub body: Option<Value>,
 }
 
+struct PreparedOperation {
+    url: Url,
+    headers: Vec<(HeaderName, HeaderValue)>,
+    body: Option<Vec<u8>>,
+}
+
 #[derive(Clone)]
 pub struct StoredSession {
     pub cookies: SecretString,
@@ -297,14 +303,59 @@ impl HttpSession {
     }
 
     pub fn build_request(&self, operation: &Operation, input: &OperationInput) -> Result<Request> {
+        let prepared = self.prepare_operation(operation, input)?;
+        if operation.access == Access::Authenticated && self.security_token.is_none() {
+            return Err(Error::SessionInvalid);
+        }
+
+        let accept = if operation.streaming {
+            "text/event-stream"
+        } else {
+            "application/json, text/plain, */*"
+        };
+        let mut request = self
+            .client
+            .request(reqwest_method(operation.method), prepared.url)
+            .header(ACCEPT, accept)
+            .header(USER_AGENT, USER_AGENT_VALUE)
+            .header(ORIGIN, self.origin.as_str())
+            .header(REFERER, self.origin.as_str());
+        for (name, value) in prepared.headers {
+            request = request.header(name, value);
+        }
+        if let Some(token) = &self.security_token {
+            request = request.header("X-SecurityToken", token.expose_secret());
+        }
+        if let Some(authentication_session) = &self.authentication_session {
+            request = request.header(
+                "X-AuthenticationSession",
+                authentication_session.expose_secret(),
+            );
+        }
+        if let Some(body) = prepared.body {
+            request = request.header(CONTENT_TYPE, "application/json").body(body);
+        }
+        if !operation.streaming {
+            request = request.timeout(Duration::from_secs(30));
+        }
+        request.build().map_err(Error::Request)
+    }
+
+    /// Validate fixed operation input without requiring an authenticated session.
+    pub fn validate_input(&self, operation: &Operation, input: &OperationInput) -> Result<()> {
+        self.prepare_operation(operation, input).map(|_| ())
+    }
+
+    fn prepare_operation(
+        &self,
+        operation: &Operation,
+        input: &OperationInput,
+    ) -> Result<PreparedOperation> {
         if operation.mutation && !cfg!(feature = "write") {
             return Err(Error::OperationUnavailable(operation.id.into()));
         }
         if operation.access == Access::Authentication {
             return Err(Error::OperationUnavailable(operation.id.into()));
-        }
-        if operation.access == Access::Authenticated && self.security_token.is_none() {
-            return Err(Error::SessionInvalid);
         }
         let (url, headers) = self.operation_url(operation, input)?;
         if operation.requires_body() && input.body.is_none() {
@@ -320,33 +371,7 @@ impl HttpSession {
             )));
         }
         let body = input.body.as_ref().map(serialize_body).transpose()?;
-
-        let mut request = self
-            .client
-            .request(reqwest_method(operation.method), url)
-            .header(ACCEPT, "application/json, text/plain, */*")
-            .header(USER_AGENT, USER_AGENT_VALUE)
-            .header(ORIGIN, self.origin.as_str())
-            .header(REFERER, self.origin.as_str());
-        for (name, value) in headers {
-            request = request.header(name, value);
-        }
-        if let Some(token) = &self.security_token {
-            request = request.header("X-SecurityToken", token.expose_secret());
-        }
-        if let Some(authentication_session) = &self.authentication_session {
-            request = request.header(
-                "X-AuthenticationSession",
-                authentication_session.expose_secret(),
-            );
-        }
-        if let Some(body) = body {
-            request = request.header(CONTENT_TYPE, "application/json").body(body);
-        }
-        if !operation.streaming {
-            request = request.timeout(Duration::from_secs(30));
-        }
-        request.build().map_err(Error::Request)
+        Ok(PreparedOperation { url, headers, body })
     }
 
     pub async fn execute(&self, operation: &Operation, input: &OperationInput) -> Result<Response> {
@@ -710,6 +735,36 @@ mod tests {
             .build_request(operation, &OperationInput::default())
             .unwrap();
         assert_eq!(request.headers()["X-SecurityToken"], "csrf-secret");
+    }
+
+    #[test]
+    fn streaming_requests_negotiate_sse_and_preserve_stream_headers() {
+        let session = authenticated_session();
+        for (operation_id, mut parameters) in [
+            (
+                "streamOrderDepth",
+                BTreeMap::from([("orderbookId".into(), vec!["12345".into()])]),
+            ),
+            ("streamOrders", BTreeMap::new()),
+            ("streamStopLossOrders", BTreeMap::new()),
+        ] {
+            parameters.insert("Last-Event-ID".into(), vec!["event-42".into()]);
+            let operation = find_operation(operation_id).unwrap();
+            let request = session
+                .build_request(
+                    operation,
+                    &OperationInput {
+                        parameters,
+                        body: None,
+                    },
+                )
+                .unwrap();
+
+            assert_eq!(request.headers()[ACCEPT], "text/event-stream");
+            assert_eq!(request.headers()["aza-do-not-touch-session"], "true");
+            assert_eq!(request.headers()["Last-Event-ID"], "event-42");
+            assert!(request.timeout().is_none());
+        }
     }
 
     #[test]

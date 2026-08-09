@@ -21,6 +21,9 @@ info:
     not exercised in this research. Trading operations affect real money.
   contact:
     name: Avanzarr research specification
+  license:
+    name: Apache License 2.0
+    identifier: Apache-2.0
 externalDocs:
   description: Narrative wire specification, evidence, and safety constraints
   url: ./avanza-api.md
@@ -37,7 +40,7 @@ tags:
   - name: Trading reads
     description: Authenticated order, deal, and trading-context reads
   - name: Trading writes
-    description: Real-money order and stop-loss mutations; apply strict replay controls
+    description: Real-money order and stop-loss mutations; check account state before any retry
   - name: Streaming
     description: Server-sent event subscriptions; Bayeux WebSocket details are in x-websocket
   - name: Watchlists

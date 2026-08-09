@@ -51,14 +51,13 @@ and [current endpoint overview](https://github.com/vmorsell/avanza-sdk-go/tree/4
 | CSRF | Send `X-SecurityToken: <token>` when a token is available |
 | Content negotiation | `Accept: application/json, text/plain, */*`; JSON writes use `Content-Type: application/json` |
 | Path values | Treat every ID as an opaque string and percent-encode each path segment |
-| Errors | Treat every non-2xx response as failure and retain the raw body; error JSON is not stable |
+| Errors | Treat every non-2xx response as failure; error JSON is not stable |
 | Empty success | Some mutations return a successful status with an empty body |
 | Binary success | Contract notes return PDF bytes, not JSON |
 
 Browser-like `Origin`, `Referer`, language, and user-agent headers appear in
 some clients. They may be operationally necessary for individual routes, but
-they are observed frontend behavior rather than a stable API contract. Keep
-them configurable.
+they are observed frontend behavior rather than a stable API contract.
 
 ## Authentication
 
@@ -74,9 +73,11 @@ An authenticated session consists of:
 - optionally `authenticationSession`, `pushSubscriptionId`, and `customerId`
   when the selected login flow returns them.
 
-Never log or persist passwords, TOTP secrets/codes, QR payloads, cookies,
-security tokens, transaction IDs, login paths, personal identity numbers, or
-raw authentication responses.
+Never log passwords, TOTP secrets or codes, QR payloads, cookies, security
+tokens, transaction IDs, login paths, personal identity numbers, or raw
+authentication responses. If a client persists credentials or session data,
+it should use the operating-system credential store without a plaintext
+fallback.
 
 ### BankID QR flow
 
@@ -282,8 +283,8 @@ available is reasonable, but it must not replace cookies.
 ## REST endpoint inventory
 
 The sections below separate public reads, session reads, and mutations.
-Mutations require a distinct write capability and user confirmation in
-Avanzarr.
+Avanzarr includes mutations only when compiled with its `write` feature. The
+CLI does not require confirmation, preview, or readback.
 
 ### Public market data
 
@@ -740,19 +741,15 @@ a server quota.
   cannot prove what happened.
 - After every mutation, perform a readback when a read endpoint exists.
 
-## Recommended Avanzarr contract
+## Avanzarr capability boundary
 
-The first implementation should expose three explicit capabilities:
+The CLI exposes public reads and authenticated reads in every build. It includes
+trading and account mutations only when compiled with `--features write`.
 
-1. `PublicMarketData`, requiring no credentials.
-2. `AuthenticatedRead`, backed by either a BankID or TOTP session.
-3. `TradingWrite`, disabled unless separately enabled and guarded by
-   validation, fee preview, confirmation, single submission, and readback.
-
-Keep auth, transport, models, public market data, account reads, streaming, and
-trading writes in separate modules. This limits the impact of endpoint drift
-and makes it possible to ship a useful read-only client before enabling money
-movement.
+Compile-time inclusion is the only write gate. The CLI does not enforce a fee
+preview, confirmation, single-submission policy, or readback. The practices in
+the previous section are recommendations for a person using the write-enabled
+build, not behavior implemented by Avanzarr.
 
 ## Known gaps
 

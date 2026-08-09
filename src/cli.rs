@@ -182,18 +182,28 @@ async fn run_call(profile: &str, args: CallArgs) -> Result<()> {
         parameters: parse_parameters(&args.parameters)?,
         body,
     };
-    let manager = manager(profile)?;
-    let session = match operation.access() {
-        Access::Public => HttpSession::empty()?,
-        Access::Authenticated => manager.totp_session().await?,
+    let public_session = HttpSession::empty()?;
+    public_session.validate_input(operation, &input)?;
+    let output = args
+        .output
+        .as_deref()
+        .map(|path| prepare_output(path, args.force))
+        .transpose()?;
+    let manager = match operation.access() {
+        Access::Public => None,
+        Access::Authenticated => Some(manager(profile)?),
         Access::Authentication => {
             return Err(Error::OperationUnavailable(operation.id().into()));
         }
     };
+    let session = match &manager {
+        Some(manager) => manager.totp_session().await?,
+        None => public_session,
+    };
     let response = session.execute(operation, &input).await?;
     let kind = response_kind(&response);
-    write_call_response(response, kind, args.output.as_deref(), args.force).await?;
-    if operation.access() == Access::Authenticated {
+    write_call_response(response, kind, output).await?;
+    if let Some(manager) = manager {
         manager.persist_session(&session)?;
     }
     Ok(())
@@ -202,32 +212,45 @@ async fn run_call(profile: &str, args: CallArgs) -> Result<()> {
 async fn write_call_response(
     response: reqwest::Response,
     kind: ResponseKind,
-    output: Option<&Path>,
-    force: bool,
+    output: Option<PreparedOutput>,
 ) -> Result<()> {
     if !response.status().is_success() {
         return Err(Error::Api(response.status().as_u16()));
     }
-    if let Some(path) = output {
-        let mut temporary = temporary_output(path)?;
-        let writer = temporary.reopen().map_err(Error::Io)?;
+    if let Some(mut output) = output {
+        let writer = output.temporary.reopen().map_err(Error::Io)?;
         let mut file = File::from_std(writer);
         write_response(response, &mut file).await?;
         tokio::io::AsyncWriteExt::flush(&mut file)
             .await
             .map_err(Error::Io)?;
         drop(file);
-        temporary.as_file_mut().sync_all().map_err(Error::Io)?;
-        persist_output(temporary, path, force)?;
+        output
+            .temporary
+            .as_file_mut()
+            .sync_all()
+            .map_err(Error::Io)?;
+        persist_output(output.temporary, &output.destination, output.force)?;
         return Ok(());
     }
-    if kind == ResponseKind::Binary && io::stdout().is_terminal() {
+    let mut stdout = tokio::io::stdout();
+    if kind == ResponseKind::EventStream {
+        write_response(response, &mut stdout).await?;
+        return Ok(());
+    }
+    let mut buffered = Vec::new();
+    let final_kind = write_response(response, &mut buffered).await?;
+    if final_kind == ResponseKind::Binary && io::stdout().is_terminal() {
         return Err(Error::InvalidInput(
             "binary responses require --output when standard output is a terminal".into(),
         ));
     }
-    let mut stdout = tokio::io::stdout();
-    write_response(response, &mut stdout).await?;
+    tokio::io::AsyncWriteExt::write_all(&mut stdout, &buffered)
+        .await
+        .map_err(Error::Io)?;
+    tokio::io::AsyncWriteExt::flush(&mut stdout)
+        .await
+        .map_err(Error::Io)?;
     Ok(())
 }
 
@@ -393,6 +416,32 @@ fn temporary_output(path: &Path) -> Result<tempfile::NamedTempFile> {
         .map_err(Error::Io)
 }
 
+struct PreparedOutput {
+    temporary: tempfile::NamedTempFile,
+    destination: PathBuf,
+    force: bool,
+}
+
+fn prepare_output(path: &Path, force: bool) -> Result<PreparedOutput> {
+    if path.try_exists().map_err(Error::Io)? {
+        if !path.is_file() {
+            return Err(Error::InvalidInput(
+                "output path exists and is not a regular file".into(),
+            ));
+        }
+        if !force {
+            return Err(Error::InvalidInput(
+                "output file already exists; use --force to replace it".into(),
+            ));
+        }
+    }
+    Ok(PreparedOutput {
+        temporary: temporary_output(path)?,
+        destination: path.to_owned(),
+        force,
+    })
+}
+
 fn persist_output(file: tempfile::NamedTempFile, path: &Path, force: bool) -> Result<()> {
     let result = if force {
         file.persist(path).map(|_| ())
@@ -527,9 +576,10 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let destination = directory.path().join("response.json");
         std::fs::write(&destination, b"old").unwrap();
+        assert!(prepare_output(&destination, false).is_err());
 
-        let mut partial = temporary_output(&destination).unwrap();
-        partial.write_all(b"partial").unwrap();
+        let mut partial = prepare_output(&destination, true).unwrap();
+        partial.temporary.write_all(b"partial").unwrap();
         drop(partial);
         assert_eq!(std::fs::read(&destination).unwrap(), b"old");
 
@@ -538,9 +588,31 @@ mod tests {
         assert!(persist_output(no_clobber, &destination, false).is_err());
         assert_eq!(std::fs::read(&destination).unwrap(), b"old");
 
-        let mut replacement = temporary_output(&destination).unwrap();
-        replacement.write_all(b"new").unwrap();
-        persist_output(replacement, &destination, true).unwrap();
+        let mut replacement = prepare_output(&destination, true).unwrap();
+        replacement.temporary.write_all(b"new").unwrap();
+        persist_output(
+            replacement.temporary,
+            &replacement.destination,
+            replacement.force,
+        )
+        .unwrap();
         assert_eq!(std::fs::read(&destination).unwrap(), b"new");
+    }
+
+    #[test]
+    fn output_is_prepared_before_a_request_can_be_sent() {
+        let directory = tempfile::tempdir().unwrap();
+        let missing_parent = directory.path().join("missing/response.json");
+        assert!(prepare_output(&missing_parent, false).is_err());
+
+        let existing_directory = directory.path().join("destination");
+        std::fs::create_dir(&existing_directory).unwrap();
+        assert!(prepare_output(&existing_directory, true).is_err());
+
+        let destination = directory.path().join("new-response.json");
+        let prepared = prepare_output(&destination, false).unwrap();
+        assert!(!destination.exists());
+        drop(prepared);
+        assert!(!destination.exists());
     }
 }

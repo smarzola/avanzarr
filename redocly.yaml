@@ -7,5 +7,3 @@ rules:
   # The reverse-engineered error envelope is unstable, so operations use a
   # shared default error response instead of claiming specific 4xx statuses.
   operation-4xx-response: off
-  # This is a research description, not a licensed API distribution.
-  info-license: off
