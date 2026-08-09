@@ -22,13 +22,16 @@ When this goal is complete:
 - The public CLI is organized around brokerage tasks such as accounts,
   positions, instruments, orders, watchlists, alerts, and savings.
 - `api list`, `api describe`, `api call`, raw request bodies, raw parameter maps,
-  and operation IDs are absent from the CLI and its documentation.
+  and operation IDs are absent from the CLI, its help, its examples, and its
+  operator guide. The API research and OpenAPI contract retain operation IDs as
+  internal wire evidence.
 - Commands accept typed, domain-named arguments. They resolve friendly names
   when the researched data supports unambiguous resolution and reject ambiguous
   matches. They never guess an account or instrument.
-- Normal output is concise and readable in a terminal. `--json` provides stable
-  machine-readable output. Downloads and event streams retain explicit binary
-  and streaming behavior.
+- Normal output is concise and readable in a terminal. `--json` provides a stable,
+  CLI-owned envelope. When a response schema is incomplete, the envelope marks an
+  experimental `source` value that mirrors unstable upstream JSON. Downloads and
+  event streams retain explicit binary and streaming behavior.
 - The default build contains only read commands. `--features write` adds the
   complete researched mutation surface as typed task commands; it does not add a
   runtime policy engine.
@@ -107,7 +110,9 @@ Decisions:
   contract notes, offers and ideas, and event streams.
 - Use a generic human renderer for drift-prone objects and focused views for core
   workflows. Arrays of flat records render as tables; objects render as labeled
-  fields or sections. `--json` returns the underlying structured value.
+  fields or sections. `--json` returns a versioned, CLI-owned envelope. For an
+  incompletely specified response, the envelope includes `experimental: true` and
+  a `source` field whose shape is not part of the stable CLI contract.
 - Treat every researched non-auth operation as either a public semantic command
   or a documented internal step of a semantic workflow. A checked manifest must
   prevent silent coverage loss.
@@ -122,13 +127,15 @@ The goal is complete only when:
    identifies all 16 feature-gated mutations.
 3. The default binary contains no mutation operation names or write command
    variants; the write build exposes every researched mutation through a typed
-   task command.
+   task command. A release-binary string check covers all 16 mutation operation
+   IDs in addition to help and parsing tests.
 4. Commands use typed enums, dates, integers, decimals, booleans, and repeated
    values where the contract permits them. Missing, invalid, or ambiguous inputs
    fail before a mutating request is sent.
-5. Normal output is readable without JSON knowledge. `--json` produces valid JSON
-   for structured commands. Binary downloads use an explicit output path, and SSE
-   commands stream events without buffering the feed.
+5. Normal output is readable without JSON knowledge. `--json` produces a versioned
+   CLI-owned envelope for structured commands; documentation identifies any
+   unstable upstream `source` value. Binary downloads use an explicit output path,
+   and SSE commands stream events without buffering the feed.
 6. Authentication commands and storage preserve their current security and
    unattended TOTP behavior.
 7. Unit and integration tests cover command parsing, request mapping, resolution,
