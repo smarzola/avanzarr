@@ -231,7 +231,9 @@ The write build adds no confirmation prompt, limit, approval rule, or strategy
 control. A successful request can take effect even if the connection fails
 before the CLI receives the reply. Do not retry a write blindly. For stop-loss
 and monthly-saving deletion, Avanzarr reads the collection again and reports
-success only when it can prove that the target is absent.
+success only when it can prove that the target is absent. After you add or
+remove a watchlist instrument, Avanzarr reads the watchlist again and reports
+success only when it can prove the requested membership.
 
 ## Use profiles
 

@@ -13,7 +13,7 @@ use tokio::fs::File;
 use uuid::Uuid;
 
 #[cfg(feature = "write")]
-use crate::domain::FundAllocation;
+use crate::domain::{FundAllocation, InstrumentId};
 #[cfg(feature = "write")]
 use std::io::{self, IsTerminal};
 #[cfg(feature = "write")]
@@ -151,6 +151,7 @@ impl BrokerageService {
             (self.command, operation_id),
             ("stop-loss cancel", "getStopLossOrders")
                 | ("savings delete", "getAccountMonthlySavings")
+                | ("watchlists add" | "watchlists remove", "getWatchlists")
         );
         if semantic.command != self.command && !reconciliation_read {
             return Err(Error::InvalidResponse(format!(
@@ -421,7 +422,7 @@ async fn execute_task(service: &mut BrokerageService, task: Task, json_output: b
             run_one(
                 service,
                 "getStockAnalysis",
-                parameters([("instrumentId", domain_id(&instrument, "instrument"))]),
+                parameters([("instrumentId", instrument.into_string())]),
                 json_output,
             )
             .await
@@ -492,7 +493,7 @@ async fn execute_task(service: &mut BrokerageService, task: Task, json_output: b
             run_one(
                 service,
                 "getEtfDetails",
-                parameters([("instrumentId", domain_id(&instrument, "instrument"))]),
+                parameters([("instrumentId", instrument.into_string())]),
                 json_output,
             )
             .await
@@ -501,7 +502,7 @@ async fn execute_task(service: &mut BrokerageService, task: Task, json_output: b
             run_one(
                 service,
                 "getFundInfo",
-                parameters([("instrumentId", domain_id(&fund, "instrument"))]),
+                parameters([("instrumentId", fund.into_string())]),
                 json_output,
             )
             .await
@@ -664,13 +665,12 @@ async fn execute_task(service: &mut BrokerageService, task: Task, json_output: b
             watchlist,
             instrument,
         } => {
-            run_one(
+            run_watchlist_change(
                 service,
                 "addToWatchlist",
-                parameters([
-                    ("watchlistId", watchlist.into_string()),
-                    ("instrumentId", domain_id(&instrument, "instrument")),
-                ]),
+                watchlist,
+                instrument,
+                true,
                 json_output,
             )
             .await
@@ -680,13 +680,12 @@ async fn execute_task(service: &mut BrokerageService, task: Task, json_output: b
             watchlist,
             instrument,
         } => {
-            run_one(
+            run_watchlist_change(
                 service,
                 "removeFromWatchlist",
-                parameters([
-                    ("watchlistId", watchlist.into_string()),
-                    ("instrumentId", domain_id(&instrument, "instrument")),
-                ]),
+                watchlist,
+                instrument,
+                false,
                 json_output,
             )
             .await
@@ -993,17 +992,6 @@ async fn run_instrument_ref(
     .await
 }
 
-fn domain_id(reference: &Reference, prefix: &str) -> String {
-    reference
-        .as_str()
-        .split_once(':')
-        .filter(|(given, value)| given.eq_ignore_ascii_case(prefix) && !value.is_empty())
-        .map_or_else(
-            || reference.as_str().to_owned(),
-            |(_, value)| value.to_owned(),
-        )
-}
-
 async fn run_contract_note(
     service: &mut BrokerageService,
     note: Reference,
@@ -1182,6 +1170,134 @@ async fn run_stop_loss_ref(
         json_output,
     )
     .await
+}
+
+#[cfg(feature = "write")]
+async fn run_watchlist_change(
+    service: &mut BrokerageService,
+    operation: &'static str,
+    watchlist: Reference,
+    instrument: InstrumentId,
+    expected_present: bool,
+    json_output: bool,
+) -> Result<()> {
+    let watchlist = watchlist.into_string();
+    let instrument = instrument.into_string();
+    let change = service.plan(
+        operation,
+        parameters([
+            ("watchlistId", watchlist.clone()),
+            ("instrumentId", instrument.clone()),
+        ]),
+    )?;
+    let _ = service.execute_value(&change).await?;
+    let readback = service
+        .execute_value(&service.plan("getWatchlists", no_input())?)
+        .await?;
+    verify_watchlist_membership(&readback, &watchlist, &instrument, expected_present)?;
+    service.present(
+        "watchlist-result",
+        true,
+        &json!({
+            "updated": true,
+            "watchlist": watchlist,
+            "instrument": instrument,
+            "present": expected_present,
+            "readback": readback,
+        }),
+        json_output,
+    )
+}
+
+#[cfg(feature = "write")]
+fn verify_watchlist_membership(
+    value: &Value,
+    watchlist: &str,
+    instrument: &str,
+    expected_present: bool,
+) -> Result<()> {
+    let lists = value.as_array().ok_or_else(|| {
+        Error::InvalidResponse("watchlist readback is not a root collection".into())
+    })?;
+    let mut selected = None;
+    for list in lists {
+        let object = list.as_object().ok_or_else(|| {
+            Error::InvalidResponse("watchlist readback contains a non-object item".into())
+        })?;
+        let id = string_field(object, &["watchListId", "watchlistId", "id"]).ok_or_else(|| {
+            Error::InvalidResponse(
+                "watchlist readback contains an item without a recognized identifier".into(),
+            )
+        })?;
+        if id == watchlist && selected.replace(object).is_some() {
+            return Err(Error::InvalidResponse(
+                "watchlist readback contains duplicate target identifiers".into(),
+            ));
+        }
+    }
+
+    let Some(selected) = selected else {
+        return if expected_present {
+            Err(Error::MutationRejected(format!(
+                "watchlist {watchlist:?} is absent after add"
+            )))
+        } else {
+            Ok(())
+        };
+    };
+
+    let mut observed_collection = false;
+    let mut present = false;
+    for key in ["instrumentIds", "orderbookIds", "orderbooks"] {
+        let Some(items) = selected.get(key) else {
+            continue;
+        };
+        observed_collection = true;
+        let items = items.as_array().ok_or_else(|| {
+            Error::InvalidResponse(format!(
+                "watchlist readback field {key:?} is not a collection"
+            ))
+        })?;
+        for item in items {
+            let id = watchlist_instrument_id(item).ok_or_else(|| {
+                Error::InvalidResponse(
+                    "watchlist readback contains an item without a recognized instrument identifier"
+                        .into(),
+                )
+            })?;
+            if id == instrument {
+                present = true;
+            }
+        }
+    }
+    if !observed_collection {
+        return Err(Error::InvalidResponse(
+            "watchlist readback does not expose a recognized instrument collection".into(),
+        ));
+    }
+    if present != expected_present {
+        let state = if expected_present {
+            "absent"
+        } else {
+            "present"
+        };
+        return Err(Error::MutationRejected(format!(
+            "instrument {instrument:?} is still {state} after the watchlist change"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "write")]
+fn watchlist_instrument_id(value: &Value) -> Option<&str> {
+    value.as_str().or_else(|| {
+        value.as_object().and_then(|object| {
+            string_field(
+                object,
+                &["instrumentId", "orderbookId", "orderBookId", "id"],
+            )
+        })
+    })
 }
 
 #[cfg(feature = "write")]
@@ -1802,6 +1918,38 @@ mod tests {
         assert!(verify_absent(&json!({"message": "ok"}), "gone", &["id"], &[]).is_err());
     }
 
+    #[cfg(feature = "write")]
+    #[test]
+    fn watchlist_readback_proves_membership_or_fails_closed() {
+        let current = json!([{
+            "watchListId": "watchlist-1",
+            "orderbookIds": ["41567", {"orderbookId": "5247"}]
+        }]);
+        assert!(verify_watchlist_membership(&current, "watchlist-1", "41567", true).is_ok());
+        assert!(verify_watchlist_membership(&current, "watchlist-1", "other", false).is_ok());
+        assert!(verify_watchlist_membership(&current, "watchlist-1", "missing", true).is_err());
+        assert!(verify_watchlist_membership(&current, "watchlist-1", "41567", false).is_err());
+
+        let legacy = json!([{"id": "watchlist-1", "orderbooks": ["41567"]}]);
+        assert!(verify_watchlist_membership(&legacy, "watchlist-1", "41567", true).is_ok());
+        assert!(verify_watchlist_membership(&json!([]), "watchlist-1", "41567", false).is_ok());
+
+        for malformed in [
+            json!({"watchLists": []}),
+            json!(["watchlist-1"]),
+            json!([{"name": "missing-id", "orderbookIds": []}]),
+            json!([{"watchListId": "watchlist-1"}]),
+            json!([{"watchListId": "watchlist-1", "orderbookIds": "41567"}]),
+            json!([{"watchListId": "watchlist-1", "orderbookIds": [{"name": "unknown"}]}]),
+            json!([
+                {"watchListId": "watchlist-1", "orderbookIds": []},
+                {"watchListId": "watchlist-1", "orderbookIds": []}
+            ]),
+        ] {
+            assert!(verify_watchlist_membership(&malformed, "watchlist-1", "41567", true).is_err());
+        }
+    }
+
     #[test]
     fn output_preflight_never_replaces_an_existing_file() {
         let directory = tempfile::tempdir().unwrap();
@@ -1948,6 +2096,82 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "write")]
+    #[tokio::test]
+    async fn watchlist_changes_require_a_matching_readback() {
+        for (subcommand, readback, expected_present) in [
+            (
+                "add",
+                br#"[{"watchListId":"watchlist-1","orderbookIds":["41567"]}]"#.as_slice(),
+                true,
+            ),
+            (
+                "remove",
+                br#"[{"watchListId":"watchlist-1","orderbookIds":[]}]"#.as_slice(),
+                false,
+            ),
+        ] {
+            let (origin, requests) = fixture_sequence_server(vec![
+                ("application/json", b""),
+                ("application/json", readback),
+            ])
+            .await;
+            let (mut service, output) = fixture_service(origin, true);
+            let task = crate::cli::task_from_args_for_test([
+                "avanzarr",
+                "watchlists",
+                subcommand,
+                "watchlist-1",
+                "instrument:41567",
+            ]);
+            run_task_with_service(&mut service, task, false)
+                .await
+                .unwrap();
+
+            let requests = requests.await.unwrap();
+            assert_eq!(requests.len(), 2);
+            let mutation = String::from_utf8(requests[0].clone()).unwrap();
+            assert!(mutation.starts_with(&format!(
+                "POST /_api/watchlist/watchlist/{subcommand}/watchlist-1/41567 HTTP/1.1"
+            )));
+            let readback = String::from_utf8(requests[1].clone()).unwrap();
+            assert!(readback.starts_with("GET /_api/watchlist/watchlist HTTP/1.1"));
+
+            let rendered = captured_output(&output);
+            assert!(rendered.contains("Watchlist result"));
+            assert!(rendered.contains("Updated: yes"));
+            let expected_present = if expected_present { "yes" } else { "no" };
+            assert!(rendered.contains(&format!("Present: {expected_present}")));
+        }
+
+        let (origin, requests) = fixture_sequence_server(vec![
+            ("application/json", b""),
+            (
+                "application/json",
+                br#"[{"watchListId":"watchlist-1","orderbookIds":[]}]"#,
+            ),
+        ])
+        .await;
+        let (mut service, output) = fixture_service(origin, true);
+        let task = crate::cli::task_from_args_for_test([
+            "avanzarr",
+            "watchlists",
+            "add",
+            "watchlist-1",
+            "41567",
+        ]);
+        let error = run_task_with_service(&mut service, task, false)
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("absent after the watchlist change")
+        );
+        assert!(captured_output(&output).is_empty());
+        assert_eq!(requests.await.unwrap().len(), 2);
+    }
+
     #[tokio::test]
     async fn contract_note_rejects_non_pdf_binary_before_publication() {
         let directory = tempfile::tempdir().unwrap();
@@ -2036,6 +2260,32 @@ mod tests {
             stream.write_all(headers.as_bytes()).await.unwrap();
             stream.write_all(body).await.unwrap();
             request
+        });
+        (Url::parse(&format!("http://{address}")).unwrap(), server)
+    }
+
+    #[cfg(feature = "write")]
+    async fn fixture_sequence_server(
+        responses: Vec<(&'static str, &'static [u8])>,
+    ) -> (Url, JoinHandle<Vec<Vec<u8>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut requests = Vec::with_capacity(responses.len());
+            for (content_type, body) in responses {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = vec![0_u8; 16 * 1024];
+                let length = stream.read(&mut request).await.unwrap();
+                request.truncate(length);
+                let headers = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                    body.len()
+                );
+                stream.write_all(headers.as_bytes()).await.unwrap();
+                stream.write_all(body).await.unwrap();
+                requests.push(request);
+            }
+            requests
         });
         (Url::parse(&format!("http://{address}")).unwrap(), server)
     }

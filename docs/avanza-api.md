@@ -751,10 +751,11 @@ Compile-time inclusion is the only write gate. The CLI validates typed inputs
 before transport and checks the documented semantic status fields for order and
 stop-loss responses. After a stop-loss or monthly-saving deletion, it reads the
 matching collection and reports success only when it can prove that the target
-is absent. Other writes do not have a general readback. The CLI does not enforce
-a confirmation, fee preview, or single-submission policy. The practices in the
-previous section remain recommendations for a person using the write-enabled
-build.
+is absent. It also reads a watchlist after an add or remove request and reports
+success only when it can prove the requested membership. Other writes do not
+have a general readback. The CLI does not enforce a confirmation, fee preview,
+or single-submission policy. The practices in the previous section remain
+recommendations for a person using the write-enabled build.
 
 ## Known gaps
 

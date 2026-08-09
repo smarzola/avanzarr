@@ -19,8 +19,8 @@ use crate::{
     Error, Result,
     auth::{AuthManager, AuthenticationApi, BankIdCollect, BankIdState},
     domain::{
-        CreditKind, Date, InstrumentType, OrderCondition, OrderSide, PositiveDecimal, Reference,
-        Task, TimePeriod, TransactionQuery,
+        CreditKind, Date, InstrumentId, InstrumentType, OrderCondition, OrderSide, PositiveDecimal,
+        Reference, Task, TimePeriod, TransactionQuery,
     },
     presentation::{present, sanitize_terminal},
     secrets::{Credentials, KeyringStore},
@@ -31,8 +31,19 @@ use crate::{
     name = "avanzarr",
     version,
     about = "Unofficial research CLI for Avanza",
-    long_about = "Inspect and manage an Avanza account through human-oriented brokerage commands. This unofficial research tool uses an undocumented interface that may change.",
     arg_required_else_help = true
+)]
+#[cfg_attr(
+    feature = "write",
+    command(
+        long_about = "Inspect or manage an Avanza account through human-oriented brokerage commands. This unofficial research tool uses an undocumented interface that may change."
+    )
+)]
+#[cfg_attr(
+    not(feature = "write"),
+    command(
+        long_about = "Inspect an Avanza account through human-oriented brokerage commands. This unofficial research tool uses an undocumented interface that may change."
+    )
 )]
 pub struct Cli {
     #[arg(
@@ -355,7 +366,7 @@ enum StocksCommand {
     /// Compare two price charts.
     Compare(CompareArgs),
     /// Show stock analysis. Use instrument:ID for an opaque identifier.
-    Analysis { instrument: Reference },
+    Analysis { instrument: InstrumentId },
     /// Show trading orderbook and market data.
     Trading(InstrumentRefArgs),
 }
@@ -408,7 +419,7 @@ struct EtfsArgs {
 #[derive(Debug, Subcommand)]
 enum EtfsCommand {
     /// Show ETF details. Use instrument:ID for an opaque identifier.
-    Show { instrument: Reference },
+    Show { instrument: InstrumentId },
 }
 
 #[derive(Debug, Args)]
@@ -420,7 +431,7 @@ struct FundsArgs {
 #[derive(Debug, Subcommand)]
 enum FundsCommand {
     /// Show fund information. Use instrument:ID for an opaque identifier.
-    Show { fund: Reference },
+    Show { fund: InstrumentId },
     #[cfg(feature = "write")]
     /// Buy a fund by amount.
     Buy(FundBuyArgs),
@@ -695,7 +706,7 @@ struct WatchlistChangeArgs {
     /// Watchlist identifier.
     watchlist: Reference,
     /// Instrument identifier. The instrument:ID prefix is optional.
-    instrument: Reference,
+    instrument: InstrumentId,
 }
 
 #[derive(Debug, Args)]
@@ -1457,9 +1468,12 @@ mod tests {
         assert!(!help.contains("api call"));
         assert!(!help.contains("OpenAPI operation"));
         if cfg!(feature = "write") {
+            assert!(help.starts_with("Inspect or manage an Avanza account"));
             assert!(help.contains("Inspect or manage exchange orders"));
             assert!(help.contains("Inspect funds or place fund orders"));
         } else {
+            assert!(help.starts_with("Inspect an Avanza account"));
+            assert!(!help.starts_with("Inspect or manage an Avanza account"));
             assert!(help.contains("Inspect exchange orders"));
             assert!(help.contains("Inspect funds"));
             assert!(!help.contains("Inspect or manage exchange orders"));
@@ -1474,6 +1488,35 @@ mod tests {
             assert!(Cli::try_parse_from(["avanzarr", "alerts", "create"]).is_err());
             assert!(Cli::try_parse_from(["avanzarr", "savings", "delete"]).is_err());
         }
+    }
+
+    #[cfg(feature = "write")]
+    #[test]
+    fn watchlist_commands_accept_only_instrument_identifiers() {
+        assert!(
+            Cli::try_parse_from([
+                "avanzarr",
+                "watchlists",
+                "add",
+                "watchlist-1",
+                "instrument:41567",
+            ])
+            .is_ok()
+        );
+        assert!(
+            Cli::try_parse_from(["avanzarr", "watchlists", "remove", "watchlist-1", "41567",])
+                .is_ok()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "avanzarr",
+                "watchlists",
+                "add",
+                "watchlist-1",
+                "orderbook:5247",
+            ])
+            .is_err()
+        );
     }
 
     #[test]

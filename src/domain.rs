@@ -404,6 +404,49 @@ impl FromStr for Reference {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InstrumentId(String);
+
+impl InstrumentId {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    #[must_use]
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl FromStr for InstrumentId {
+    type Err = String;
+
+    fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
+        let value = value.trim();
+        if value.is_empty() {
+            return Err("instrument identifier cannot be empty".into());
+        }
+        if value.chars().any(char::is_control) {
+            return Err("instrument identifier cannot contain control characters".into());
+        }
+        if let Some((prefix, identifier)) = value.split_once(':') {
+            if !prefix.eq_ignore_ascii_case("instrument") {
+                return Err("use a bare instrument ID or instrument:ID".into());
+            }
+            let identifier = identifier.trim();
+            if identifier.is_empty() {
+                return Err("instrument:ID requires a nonempty ID".into());
+            }
+            if identifier.contains(':') {
+                return Err("instrument:ID contains an unexpected colon".into());
+            }
+            return Ok(Self(identifier.to_owned()));
+        }
+        Ok(Self(value.to_owned()))
+    }
+}
+
 impl fmt::Display for PositiveDecimal {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.0)
@@ -742,7 +785,7 @@ pub enum Task {
         period: TimePeriod,
     },
     StockAnalysis {
-        instrument: Reference,
+        instrument: InstrumentId,
     },
     StockTrading {
         instrument: Reference,
@@ -760,10 +803,10 @@ pub enum Task {
         instrument: Reference,
     },
     EtfShow {
-        instrument: Reference,
+        instrument: InstrumentId,
     },
     FundShow {
-        fund: Reference,
+        fund: InstrumentId,
     },
     #[cfg(feature = "write")]
     FundBuy {
@@ -830,12 +873,12 @@ pub enum Task {
     #[cfg(feature = "write")]
     WatchlistAdd {
         watchlist: Reference,
-        instrument: Reference,
+        instrument: InstrumentId,
     },
     #[cfg(feature = "write")]
     WatchlistRemove {
         watchlist: Reference,
-        instrument: Reference,
+        instrument: InstrumentId,
     },
     SavingsList {
         account: Option<Reference>,
@@ -1056,6 +1099,15 @@ mod tests {
         assert!("account".parse::<Reference>().is_ok());
         assert!("".parse::<Reference>().is_err());
         assert!("bad\u{1b}".parse::<Reference>().is_err());
+        assert_eq!("41567".parse::<InstrumentId>().unwrap().as_str(), "41567");
+        assert_eq!(
+            "instrument:41567".parse::<InstrumentId>().unwrap().as_str(),
+            "41567"
+        );
+        assert!("orderbook:5247".parse::<InstrumentId>().is_err());
+        assert!("instrument:".parse::<InstrumentId>().is_err());
+        assert!("instrument:a:b".parse::<InstrumentId>().is_err());
+        assert!("bad\u{1b}".parse::<InstrumentId>().is_err());
     }
 
     #[test]

@@ -294,6 +294,20 @@ git diff --check
   local Markdown links; public-doc searches; and `git diff --check`. The retained
   adversarial reviewer returned `CLEAN` after one repair round. No live Avanza
   requests were made.
+- 2026-08-09 — Independent-audit repairs ready for review. Watchlist add and
+  remove tasks now read the watchlist collection after Avanza's empty response
+  and fail unless the result proves the requested membership. A dedicated
+  instrument-ID type accepts a bare ID or `instrument:ID` and rejects unrelated
+  prefixes before transport. The read-only and read-write help introductions now
+  describe their compiled capabilities exactly. Verification: format; strict
+  all-target Clippy; all-target tests in default (62 library, 6 CLI, and 2
+  specification tests) and `write` (70 library, 6 CLI, and 2 specification
+  tests) builds; both release builds; the 16-name read-only binary check;
+  Rust 1.88 checks in both build modes; Redocly 2.46.0; local Markdown links;
+  public-doc searches; and `git diff --check`. Loopback fixtures proved
+  successful add and remove readbacks and a failed no-op readback. No live
+  Avanza requests were made. The independent final auditor returned `CLEAN`
+  after one repair round.
 
 - 2026-08-09: Created the goal from clean public `main` at
   `9e90700526fe28fd3f5d78a29c1994de86a1c791` and started `feat/human-cli`.
