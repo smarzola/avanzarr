@@ -154,7 +154,7 @@ The goal is complete only when:
 
 - [x] Milestone 1: Typed domain service and presentation layer
 - [x] Milestone 2: Complete semantic CLI in both build modes
-- [ ] Milestone 3: Human-focused documentation and public delivery
+- [x] Milestone 3: Human-focused documentation and public delivery
 
 ### Checkpoint protocol
 
@@ -308,6 +308,14 @@ git diff --check
   successful add and remove readbacks and a failed no-op readback. No live
   Avanza requests were made. The independent final auditor returned `CLEAN`
   after one repair round.
+- 2026-08-09 — Milestone 3 complete. Fast-forwarded the six audited commits to
+  public `main` at product commit
+  `1eda57c1b51faa274538301025f657186253aef7`. GitHub read back that exact SHA,
+  and CI run `31308431218` passed its format, OpenAPI, Rust 1.88, read-only, and
+  read-write checks. GitHub reported no releases, no Actions artifacts, and no
+  repository packages. The final goal-state commit changes only this operating
+  record. No live Avanza requests were made and no binary, package, container,
+  or release was published.
 
 - 2026-08-09: Created the goal from clean public `main` at
   `9e90700526fe28fd3f5d78a29c1994de86a1c791` and started `feat/human-cli`.
