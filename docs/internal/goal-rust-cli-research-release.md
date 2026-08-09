@@ -276,7 +276,14 @@ origins in regression tests. After repair, the full locked matrix passed with 39
 default library tests, 6 CLI tests, and 2 contract tests; the write build passed
 40 library tests, 6 CLI tests, and 2 contract tests. Strict default and write
 clippy, Rust 1.88 checks, formatting, the pinned-range whitespace check, and the
-targeted audit regression tests passed. Publication remains pending.
+targeted audit regression tests passed.
+
+Publication status on 2026-08-09: Complete. Local `main` was fast-forwarded to
+the audited implementation commit `bc0f0d8`, then pushed to the new public
+`smarzola/avanzarr` repository. GitHub reports `main` as the default branch and
+CI run `31291029806` passed all four jobs against that commit. Private
+vulnerability reporting is enabled. The repository has no releases, tags, or
+workflow artifacts, and no executable was uploaded.
 
 ## Resume protocol
 
