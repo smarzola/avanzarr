@@ -8,7 +8,10 @@ async fn main() -> ExitCode {
     match run(Cli::parse()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("error: {error}");
+            eprintln!(
+                "error: {}",
+                avanzarr::presentation::sanitize_terminal(&error.to_string())
+            );
             ExitCode::FAILURE
         }
     }

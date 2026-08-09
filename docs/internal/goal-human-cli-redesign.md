@@ -152,7 +152,7 @@ The goal is complete only when:
 
 ## Milestones
 
-- [ ] Milestone 1: Typed domain service and presentation layer
+- [x] Milestone 1: Typed domain service and presentation layer
 - [ ] Milestone 2: Complete semantic CLI in both build modes
 - [ ] Milestone 3: Human-focused documentation and public delivery
 
@@ -257,6 +257,17 @@ git diff --check
 ```
 
 ## Progress log
+
+- 2026-08-09 — Milestone 1 complete. Added the typed task model, semantic
+  operation manifest, brokerage service, deterministic name resolution, bounded
+  human and JSON presentation, atomic downloads, incremental SSE output, and
+  fail-closed mutation reconciliation. Preserved the existing authentication,
+  credential-store, session, origin, and transport protections. Verification:
+  `cargo fmt --all -- --check`; strict all-target Clippy in default and `write`
+  builds; all-target tests in default (58 library, 6 CLI, and 2 specification
+  tests) and `write` (63 library, 6 CLI, and 2 specification tests) builds; and
+  `git diff --check`. Deterministic loopback tests made no live Avanza requests.
+  The retained adversarial reviewer returned `CLEAN` after three repair rounds.
 
 - 2026-08-09: Created the goal from clean public `main` at
   `9e90700526fe28fd3f5d78a29c1994de86a1c791` and started `feat/human-cli`.

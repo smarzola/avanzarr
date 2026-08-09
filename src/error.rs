@@ -18,6 +18,8 @@ pub enum Error {
     InvalidInput(String),
     #[error("invalid server response: {0}")]
     InvalidResponse(String),
+    #[error("Avanza rejected the requested change: {0}")]
+    MutationRejected(String),
     #[error("I/O operation failed")]
     Io(#[source] std::io::Error),
     #[error("operation {0:?} is not available in this build")]

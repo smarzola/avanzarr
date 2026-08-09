@@ -18,77 +18,118 @@ fn json_output(arguments: &[&str]) -> Value {
 }
 
 #[test]
-fn top_level_help_exposes_the_documented_surface() {
+fn top_level_help_exposes_human_tasks_and_no_generic_api() {
     cli()
         .arg("--help")
         .assert()
         .success()
-        .stdout(predicate::str::contains("capabilities"))
+        .stdout(predicate::str::contains("overview"))
+        .stdout(predicate::str::contains("positions"))
+        .stdout(predicate::str::contains("orders"))
+        .stdout(predicate::str::contains("watchlists"))
         .stdout(predicate::str::contains("auth"))
-        .stdout(predicate::str::contains("api"))
-        .stdout(predicate::str::contains("completions"));
+        .stdout(predicate::str::contains("completions"))
+        .stdout(predicate::str::contains("api call").not())
+        .stdout(predicate::str::contains("OpenAPI operation").not());
 }
 
 #[test]
-fn capabilities_report_the_compiled_feature_boundary() {
-    let capabilities = json_output(&["capabilities"]);
-    let expected_count = if cfg!(feature = "write") { 64 } else { 48 };
-    let expected_mutations = if cfg!(feature = "write") { 16 } else { 0 };
-    assert_eq!(capabilities["operationCount"], expected_count);
-    assert_eq!(capabilities["mutationCount"], expected_mutations);
+fn capabilities_use_the_versioned_cli_envelope() {
+    let envelope = json_output(&["--json", "capabilities"]);
+    assert_eq!(envelope["schema_version"], 1);
+    assert_eq!(envelope["kind"], "capabilities");
+    assert_eq!(envelope["experimental"], false);
     assert_eq!(
-        capabilities["buildMode"],
+        envelope["source"]["build_mode"],
         if cfg!(feature = "write") {
             "read-write"
         } else {
             "read-only"
         }
     );
-}
-
-#[test]
-fn list_and_describe_are_machine_readable() {
-    let operations = json_output(&["api", "list"]);
     assert_eq!(
-        operations.as_array().unwrap().len(),
-        if cfg!(feature = "write") { 64 } else { 48 }
+        envelope["source"]["write_command_count"],
+        if cfg!(feature = "write") { 16 } else { 0 }
     );
-    let stock = json_output(&["api", "describe", "getStock"]);
-    assert_eq!(stock["method"], "GET");
-    assert_eq!(stock["parameters"][0]["name"], "orderbookId");
+    assert!(envelope["source"].get("operationCount").is_none());
 }
 
 #[test]
-fn mutation_discovery_matches_the_compiled_feature() {
-    let mut command = cli();
-    command.args(["api", "describe", "placeOrder"]);
+fn domain_inputs_are_validated_before_network_or_credentials() {
+    cli()
+        .args([
+            "transactions",
+            "list",
+            "--from",
+            "2026-02-30",
+            "--to",
+            "2026-03-01",
+        ])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("date day is outside"));
+
+    cli()
+        .args([
+            "orders",
+            "preview",
+            "--account",
+            "ISK",
+            "--instrument",
+            "VOLV-B",
+            "--side",
+            "buy",
+            "--price",
+            "0",
+            "--quantity",
+            "2",
+            "--isin",
+            "SE0000115446",
+            "--currency",
+            "SEK",
+            "--market",
+            "XSTO",
+        ])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("greater than zero"));
+}
+
+#[test]
+fn write_commands_match_the_compiled_feature() {
+    let mut place = cli();
+    place.args(["orders", "place", "--help"]);
     if cfg!(feature = "write") {
-        command
+        place
             .assert()
             .success()
-            .stdout(predicate::str::contains("\"mutation\": true"));
+            .stdout(predicate::str::contains("--account"))
+            .stdout(predicate::str::contains("--instrument"))
+            .stdout(predicate::str::contains("--price"));
     } else {
-        command
+        place
             .assert()
             .failure()
-            .stderr(predicate::str::contains("not available in this build"));
+            .stderr(predicate::str::contains("unrecognized subcommand"));
     }
 }
 
 #[test]
-fn invalid_call_fails_before_any_network_request() {
+fn removed_api_commands_do_not_parse() {
     cli()
-        .args(["api", "call", "searchInstruments"])
+        .args(["api", "call", "getStock"])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("requires a JSON body"));
+        .stderr(predicate::str::contains("unrecognized subcommand"));
 }
 
 #[test]
-fn shell_completion_generation_is_available() {
+fn shell_completion_generation_uses_the_semantic_tree() {
     cli()
         .args(["completions", "zsh"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("_avanzarr"));
+        .stdout(predicate::str::contains("_avanzarr"))
+        .stdout(predicate::str::contains("positions"))
+        .stdout(predicate::str::contains("api call").not());
 }
