@@ -281,6 +281,19 @@ git diff --check
   and `git diff --check`. Tests used deterministic fixtures and loopback servers,
   not live Avanza requests. The retained adversarial reviewer returned `CLEAN`
   after one repair round.
+- 2026-08-09 — Milestone 3 release candidate ready; public delivery remains.
+  Rewrote the operator documentation around human brokerage tasks and checked
+  authentication, exact references, output formats, source-only scope, security,
+  disclaimer, license, contribution rules, and the internal API research
+  boundary for present-state consistency. Used distinct build directories for
+  read-only and read-write examples. Required PDF media types before contract-note
+  publication and made top-level help match each build mode. Verification: format;
+  strict all-target Clippy; all-target tests in default (62 library, 6 CLI, and 2
+  specification tests) and `write` (67 library, 6 CLI, and 2 specification tests)
+  builds; both release builds; the 16-name read-only binary check; Redocly 2.46.0;
+  local Markdown links; public-doc searches; and `git diff --check`. The retained
+  adversarial reviewer returned `CLEAN` after one repair round. No live Avanza
+  requests were made.
 
 - 2026-08-09: Created the goal from clean public `main` at
   `9e90700526fe28fd3f5d78a29c1994de86a1c791` and started `feat/human-cli`.

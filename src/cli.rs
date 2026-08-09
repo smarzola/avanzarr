@@ -84,21 +84,27 @@ enum Command {
     Warrants(WarrantsArgs),
     /// Inspect ETFs.
     Etfs(EtfsArgs),
-    /// Inspect or place fund orders.
+    #[cfg_attr(feature = "write", doc = "Inspect funds or place fund orders.")]
+    #[cfg_attr(not(feature = "write"), doc = "Inspect funds.")]
     Funds(FundsArgs),
-    /// Inspect or manage exchange orders.
+    #[cfg_attr(feature = "write", doc = "Inspect or manage exchange orders.")]
+    #[cfg_attr(not(feature = "write"), doc = "Inspect exchange orders.")]
     Orders(OrdersArgs),
     /// List completed deals.
     Deals(DealsArgs),
-    /// Inspect or manage stop-loss orders.
+    #[cfg_attr(feature = "write", doc = "Inspect or manage stop-loss orders.")]
+    #[cfg_attr(not(feature = "write"), doc = "Inspect stop-loss orders.")]
     StopLoss(StopLossArgs),
-    /// Inspect or manage watchlists.
+    #[cfg_attr(feature = "write", doc = "Inspect or manage watchlists.")]
+    #[cfg_attr(not(feature = "write"), doc = "Inspect watchlists.")]
     Watchlists(WatchlistsArgs),
-    /// Inspect or manage monthly savings.
+    #[cfg_attr(feature = "write", doc = "Inspect or manage monthly savings.")]
+    #[cfg_attr(not(feature = "write"), doc = "Inspect monthly savings.")]
     Savings(SavingsArgs),
     /// Browse Avanza inspiration lists.
     Ideas(IdeasArgs),
-    /// Inspect or manage price alerts.
+    #[cfg_attr(feature = "write", doc = "Inspect or manage price alerts.")]
+    #[cfg_attr(not(feature = "write"), doc = "Inspect price alerts.")]
     Alerts(AlertsArgs),
     /// Follow live account or market events.
     Streams(StreamsArgs),
@@ -1450,6 +1456,15 @@ mod tests {
         assert!(help.contains("watchlists"));
         assert!(!help.contains("api call"));
         assert!(!help.contains("OpenAPI operation"));
+        if cfg!(feature = "write") {
+            assert!(help.contains("Inspect or manage exchange orders"));
+            assert!(help.contains("Inspect funds or place fund orders"));
+        } else {
+            assert!(help.contains("Inspect exchange orders"));
+            assert!(help.contains("Inspect funds"));
+            assert!(!help.contains("Inspect or manage exchange orders"));
+            assert!(!help.contains("Inspect funds or place fund orders"));
+        }
     }
 
     #[test]

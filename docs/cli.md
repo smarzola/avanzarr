@@ -12,21 +12,25 @@ methods, headers, cookies, request maps, or JSON request bodies.
 To build the read-only executable, run:
 
 ```bash
-cargo build --locked --release
-./target/release/avanzarr capabilities
+cargo build --locked --release --target-dir target/read-only
+./target/read-only/release/avanzarr capabilities
 ```
 
 The default executable contains 48 researched reads and no mutation code.
+The examples in this guide use `avanzarr` for brevity. Replace it with
+`./target/read-only/release/avanzarr` unless you have put that reviewed executable
+on your `PATH`.
 
 If you need write commands, build a separate executable:
 
 ```bash
-cargo build --locked --release --features write
-./target/release/avanzarr capabilities
+cargo build --locked --release --features write --target-dir target/read-write
+./target/read-write/release/avanzarr capabilities
 ```
 
 The write build adds 16 mutations. A read-only executable cannot enable them at
-runtime.
+runtime. For write examples, use `./target/read-write/release/avanzarr` in place
+of the bare command name.
 
 ## Complete common tasks
 

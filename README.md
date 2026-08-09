@@ -16,13 +16,15 @@ You need Rust 1.88 or later and an operating-system credential store.
 ```bash
 git clone https://github.com/smarzola/avanzarr.git
 cd avanzarr
-cargo build --locked --release
-./target/release/avanzarr capabilities
+cargo build --locked --release --target-dir target/read-only
+./target/read-only/release/avanzarr capabilities
 ```
 
 The default build contains read commands only. The project does not publish
 executables, packages, or containers. Build the source revision that you have
-reviewed.
+reviewed. The examples below use `avanzarr` for brevity. Replace it with
+`./target/read-only/release/avanzarr` unless you have put that reviewed executable
+on your `PATH`.
 
 ## Start with common tasks
 
@@ -63,8 +65,8 @@ profile.
 If you need write commands, opt in when you compile:
 
 ```bash
-cargo build --locked --release --features write
-./target/release/avanzarr capabilities
+cargo build --locked --release --features write --target-dir target/read-write
+./target/read-write/release/avanzarr capabilities
 ```
 
 The write build adds 16 typed commands for orders, stop-loss orders, watchlists,

@@ -7,7 +7,7 @@ use std::{
 #[cfg(test)]
 use std::sync::Mutex;
 
-use reqwest::Response;
+use reqwest::{Response, header::CONTENT_TYPE};
 use serde_json::{Map, Value, json};
 use tokio::fs::File;
 use uuid::Uuid;
@@ -29,9 +29,7 @@ use crate::{
     operation::Access,
     presentation::present,
     secrets::KeyringStore,
-    service::{
-        ResponseKind, read_structured_response, response_kind, write_event_stream, write_response,
-    },
+    service::{read_structured_response, write_event_stream, write_response},
     transport::HttpSession,
 };
 
@@ -1026,9 +1024,9 @@ async fn run_contract_note(
     if !response.status().is_success() {
         return Err(Error::Api(response.status().as_u16()));
     }
-    if response_kind(&response) != ResponseKind::Binary {
+    if !is_pdf_response(&response) {
         return Err(Error::InvalidResponse(
-            "contract note response is not a binary document".into(),
+            "contract note response is not an application/pdf document".into(),
         ));
     }
     write_download(response, output).await?;
@@ -1039,6 +1037,15 @@ async fn run_contract_note(
         &json!({"path": output_path, "bytes": bytes, "content_type": "application/pdf"}),
         json_output,
     )
+}
+
+fn is_pdf_response(response: &Response) -> bool {
+    response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("application/pdf"))
 }
 
 struct PreparedOutput {
@@ -1939,6 +1946,35 @@ mod tests {
                 assert_eq!(rendered, "[price] {\"value\":123}\n");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn contract_note_rejects_non_pdf_binary_before_publication() {
+        let directory = tempfile::tempdir().unwrap();
+        let destination = directory.path().join("note.pdf");
+        let destination_text = destination.to_string_lossy().into_owned();
+        let (origin, request) = fixture_server(
+            "application/octet-stream",
+            include_bytes!("../tests/fixtures/response.bin"),
+        )
+        .await;
+        let (mut service, _output) = fixture_service(origin, true);
+        let task = crate::cli::task_from_args_for_test([
+            "avanzarr",
+            "contract-notes",
+            "download",
+            "note-7",
+            "--account",
+            "account-url:a-1",
+            "--output",
+            &destination_text,
+        ]);
+        let error = run_task_with_service(&mut service, task, false)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("application/pdf"));
+        let _ = request.await.unwrap();
+        assert!(!destination.exists());
     }
 
     fn fixture_service(

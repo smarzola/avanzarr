@@ -284,7 +284,8 @@ available is reasonable, but it must not replace cookies.
 
 The sections below separate public reads, session reads, and mutations.
 Avanzarr includes mutations only when compiled with its `write` feature. The
-CLI does not require confirmation, preview, or readback.
+public CLI maps these routes to typed brokerage tasks. It does not expose the
+operation names, raw parameters, or raw request bodies listed in this research.
 
 ### Public market data
 
@@ -743,13 +744,17 @@ a server quota.
 
 ## Avanzarr capability boundary
 
-The CLI exposes public reads and authenticated reads in every build. It includes
+The CLI exposes public and authenticated read tasks in every build. It includes
 trading and account mutations only when compiled with `--features write`.
 
-Compile-time inclusion is the only write gate. The CLI does not enforce a fee
-preview, confirmation, single-submission policy, or readback. The practices in
-the previous section are recommendations for a person using the write-enabled
-build, not behavior implemented by Avanzarr.
+Compile-time inclusion is the only write gate. The CLI validates typed inputs
+before transport and checks the documented semantic status fields for order and
+stop-loss responses. After a stop-loss or monthly-saving deletion, it reads the
+matching collection and reports success only when it can prove that the target
+is absent. Other writes do not have a general readback. The CLI does not enforce
+a confirmation, fee preview, or single-submission policy. The practices in the
+previous section remain recommendations for a person using the write-enabled
+build.
 
 ## Known gaps
 

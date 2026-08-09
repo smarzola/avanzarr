@@ -40,6 +40,7 @@ cargo clippy --locked --all-targets --features write -- -D warnings
 cargo test --locked --all-targets
 cargo test --locked --all-targets --features write
 cargo build --locked --release
+scripts/check-read-only-binary.sh target/release/avanzarr
 cargo build --locked --release --features write
 npx --yes @redocly/cli@2.46.0 lint --config redocly.yaml docs/avanza-api.openapi.yaml
 git diff --check

@@ -10,7 +10,7 @@ works today can fail or behave differently later.
 
 This project is not financial, investment, legal, or tax advice. It does not
 provide a trading strategy. You are responsible for checking every command,
-request body, account identifier, instrument identifier, and result.
+argument, account reference, instrument reference, and result.
 
 Write-enabled builds can place, modify, or cancel orders and can change watchlists,
 alerts, transfers, or other account state. These actions can affect real money.

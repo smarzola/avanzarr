@@ -43,7 +43,7 @@ avanzarr --profile personal auth bankid
 2. Complete the request in BankID.
 3. If Avanza returns more than one login, choose one from the numbered list.
 
-The CLI polls the documented collection route for up to five minutes. It can
+The CLI polls the researched collection route for up to five minutes. It can
 restart the QR flow once after a failed transaction. It then selects the login,
 primes the trading session, verifies `loggedIn`, and stores the session.
 
