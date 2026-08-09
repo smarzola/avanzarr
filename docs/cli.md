@@ -1,139 +1,246 @@
 # CLI guide
 
-This guide describes the Avanzarr command line. The CLI calls only the fixed
-Avanza origin and operations compiled from `avanza-api.openapi.yaml`. It has no
-raw URL, path, method, header, or cookie command.
+Avanzarr groups commands by brokerage task. You do not need to know HTTP routes,
+request fields, or internal operation names. Run `avanzarr --help` to see the
+groups in your build, then run `avanzarr GROUP --help` to see its commands.
+
+Avanzarr uses a fixed Avanza origin. It provides no command for custom URLs,
+methods, headers, cookies, request maps, or JSON request bodies.
 
 ## Choose a build mode
 
-Build the default read-only executable:
+To build the read-only executable, run:
 
 ```bash
 cargo build --locked --release
+./target/release/avanzarr capabilities
 ```
 
-This build exposes 48 callable operations and no mutations. Eight internal
-authentication operations are implemented through dedicated `auth` commands and
-do not appear under `api`.
+The default executable contains 48 researched reads and no mutation code.
 
-If you need the researched mutations, build a separate write-enabled executable:
+If you need write commands, build a separate executable:
 
 ```bash
 cargo build --locked --release --features write
+./target/release/avanzarr capabilities
 ```
 
-This build exposes 64 callable operations, including 16 mutations. The feature
-changes the compiled operation registry. There is no runtime switch that can add
-writes to a read-only executable.
+The write build adds 16 mutations. A read-only executable cannot enable them at
+runtime.
 
-Run `avanzarr capabilities` to verify the executable before you use it.
+## Complete common tasks
 
-## Discover operations
-
-List every callable operation as JSON:
+### Check accounts and positions
 
 ```bash
-avanzarr api list
+avanzarr accounts list
+avanzarr overview
+avanzarr positions list
+avanzarr positions list --account "Long-term ISK"
 ```
 
-Describe one operation:
+`accounts list` shows the names and references that other commands accept.
+Avanzarr never chooses an account merely because it is the only result.
+
+### Review transactions and performance
 
 ```bash
-avanzarr api describe getStock
+avanzarr transactions list \
+  --from 2026-08-01 \
+  --to 2026-08-09 \
+  --account "Long-term ISK" \
+  --limit 100
+
+avanzarr performance values \
+  --account account-encrypted:ENCRYPTED_ID \
+  --date 2026-08-01 \
+  --date 2026-08-09
+
+avanzarr performance chart \
+  --account account-scrambled:SCRAMBLED_ID \
+  --period one-month
 ```
 
-The description includes its method, fixed path template, access class,
-parameters, request-body requirements, evidence level, and mutation status.
+You can repeat `--account` and `--date`. Performance commands require their
+specific opaque account references because the researched account lists do not
+expose a safe mapping for those identifiers.
 
-## Call an operation
-
-Pass each path, query, or declared header parameter as `NAME=VALUE`:
+### Find and inspect instruments
 
 ```bash
-avanzarr api call getStock --param orderbookId=12345
+avanzarr instruments search VOLV-B --type stock
+avanzarr stocks show VOLV-B
+avanzarr stocks quote VOLV-B
+avanzarr stocks depth orderbook:5247
+avanzarr stocks chart VOLV-B --period one-month
+avanzarr stocks compare VOLV-B VOLV-A --period one-year
+avanzarr funds show instrument:FUND_ID
+avanzarr etfs show instrument:ETF_ID
 ```
 
-Repeat `--param` for array parameters:
+The instrument groups are `instruments`, `stocks`, `certificates`, `warrants`,
+`etfs`, and `funds`. Their help lists the views supported for each type.
+
+### Review orders and savings
 
 ```bash
-avanzarr api call getTransactions \
-  --param from=2026-01-01 \
-  --param to=2026-01-31 \
-  --param accountIds=account-a \
-  --param accountIds=account-b
+avanzarr orders list
+avanzarr orders show ORDER_ID --account "Long-term ISK"
+avanzarr stop-loss list
+avanzarr savings list
+avanzarr watchlists list
+avanzarr alerts list VOLV-B
 ```
 
-Avanzarr percent-encodes dynamic path segments and rejects values that could
-change the fixed route. It rejects unknown parameters and missing required
-parameters before it sends a request.
-
-### Send a JSON body
-
-Store the body in a file:
+To validate an exchange order and estimate its fee without placing it, run:
 
 ```bash
-cat > search.json <<'JSON'
-{"query":"volvo","searchFilter":{"types":["STOCK"]},"pagination":{"from":0,"size":10}}
-JSON
-avanzarr api call searchInstruments --body search.json
+avanzarr orders preview \
+  --account "Long-term ISK" \
+  --instrument VOLV-B \
+  --side buy \
+  --price 300 \
+  --quantity 10 \
+  --isin SE0000115446 \
+  --currency SEK \
+  --market XSTO
 ```
 
-Use `-` to read the body from standard input:
+### Use the other read groups
 
-```bash
-printf '%s\n' '{"query":"volvo","searchFilter":{"types":["STOCK"]},"pagination":{"from":0,"size":10}}' |
-  avanzarr api call searchInstruments --body -
-```
+The remaining groups cover these tasks:
 
-The input must be valid JSON and no larger than 1 MiB. The CLI sends a body only
-when the OpenAPI operation declares one.
-
-Before you call a mutation, inspect it with `api describe` and read its schema in
-the [OpenAPI specification](avanza-api.openapi.yaml). A successful write can take
-effect even if the connection fails before the CLI receives the response. Do not
-blindly retry a mutation.
-
-## Handle responses
-
-Avanzarr applies these output rules:
-
-| Response | Behavior |
+| Group | Task |
 |---|---|
-| JSON | Validate it, format it with indentation, and add a final newline. |
-| Text | Preserve the response bytes. |
-| Empty | Write nothing and exit successfully. |
-| Binary | Preserve the bytes. Require `--output` when standard output is a terminal. |
-| Server-sent events | Forward each event as it arrives until the stream ends. |
+| `credit show credited` | Show credited account information. |
+| `deals list` | List completed deals. |
+| `ideas list` and `ideas show` | Browse inspiration collections. |
+| `insights show` | Show an account insights report. |
+| `offers list` | List current customer offers. |
+| `contract-notes download` | Save one contract-note PDF. |
+| `streams` | Follow order-depth, order, or stop-loss events. |
 
-Non-streaming responses are limited to 32 MiB. Server-sent event streams are not
-size-limited because they can remain open.
+## Use exact references
 
-Write any response to a file with `--output`:
+Avanzarr accepts an exact account name, ticker, ISIN, or numeric identifier when
+the available data makes the match unique. It rejects a partial or ambiguous
+match and prints candidates. It never falls back to the sole search result.
+
+If you already know an opaque identifier, use its prefix:
+
+| Prefix | Meaning |
+|---|---|
+| `orderbook:ID` | Tradable instrument orderbook. |
+| `instrument:ID` | General instrument record. |
+| `account:ID` | Trading account. |
+| `account-url:ID` | Account reference used by positions and documents. |
+| `account-encrypted:ID` | Account reference used by dated values. |
+| `account-scrambled:ID` | Account reference used by performance charts. |
+
+Do not substitute one account reference type for another. The command help names
+the required type.
+
+## Choose an output format
+
+By default, Avanzarr prints tables for lists and labeled fields for one item.
+Core views use stable, task-specific columns. Less understood responses use a
+generic table or labeled sections so the CLI does not invent field meanings.
+
+To receive machine-readable output, add the global `--json` option:
 
 ```bash
-avanzarr api call downloadContractNote \
-  --param urlParameterId=ACCOUNT \
-  --param noteId=NOTE \
+avanzarr --json positions list --account "Long-term ISK"
+```
+
+Structured commands return one JSON object and a final newline:
+
+```json
+{
+  "schema_version": 1,
+  "kind": "positions",
+  "experimental": true,
+  "source": {}
+}
+```
+
+The envelope fields are the CLI contract. When `experimental` is `true`,
+`source` mirrors an undocumented Avanza response and can change without notice.
+Do not treat its current shape as stable.
+
+## Download a contract note
+
+Provide an explicit PDF path:
+
+```bash
+avanzarr contract-notes download NOTE_ID \
+  --account "Long-term ISK" \
   --output note.pdf
 ```
 
-The command refuses to replace an existing file. Add `--force` to replace it.
-Avanzarr writes to a temporary file in the destination directory and publishes
-the result atomically only after the response ends successfully. This also means
-an SSE output file does not appear at its final path until the stream ends.
+Avanzarr refuses to replace an existing file. Add `--force` if you intend to
+replace it. The CLI writes a temporary file in the destination directory and
+publishes the final path only after a complete successful response. With
+`--json`, it prints the path, byte count, and content type in the standard
+envelope.
+
+## Follow an event stream
+
+```bash
+avanzarr streams depth VOLV-B
+avanzarr streams orders --after LAST_EVENT_ID
+avanzarr streams stop-loss
+```
+
+Human output uses one concise line per server-sent event. With `--json`, the CLI
+prints one versioned JSON object per line. Treat this mode as NDJSON, not as one
+JSON document. Avanzarr flushes each event as it arrives and limits one event to
+1 MiB.
+
+## Use write commands
+
+The `write` build adds these commands:
+
+- `orders place`, `orders update`, and `orders cancel`
+- `stop-loss create`, `stop-loss update`, and `stop-loss cancel`
+- `watchlists add` and `watchlists remove`
+- `funds buy` and `funds sell`
+- `savings create`, `savings pause`, `savings resume`, and `savings delete`
+- `alerts create` and `alerts delete`
+
+Every command uses typed flags. Run its `--help` before you act. For example:
+
+```bash
+avanzarr orders place \
+  --account "Long-term ISK" \
+  --instrument VOLV-B \
+  --side buy \
+  --price 300 \
+  --quantity 10
+```
+
+When you create a monthly saving, Avanzarr asks for the external clearing and
+account number in a hidden terminal prompt. It never accepts that value as a
+command argument. Fund percentages must total 100, and the debit day must come
+before the fund purchase day.
+
+The write build adds no confirmation prompt, limit, approval rule, or strategy
+control. A successful request can take effect even if the connection fails
+before the CLI receives the reply. Do not retry a write blindly. For stop-loss
+and monthly-saving deletion, Avanzarr reads the collection again and reports
+success only when it can prove that the target is absent.
 
 ## Use profiles
 
-The default credential-store profile is `default`. Choose another profile with a
-global option:
+The default credential-store profile is `default`. To use another profile, add
+the global option:
 
 ```bash
 avanzarr --profile research auth status
-avanzarr --profile research api call getAccountOverview
+avanzarr --profile research overview
 ```
 
-You can also set `AVANZARR_PROFILE`. The profile name is not secret. It may contain
-1-64 ASCII letters, digits, hyphens, or underscores.
+You can also set `AVANZARR_PROFILE`. A profile name may contain 1–64 ASCII
+letters, digits, hyphens, or underscores. The name is not secret.
 
 ## Generate completions
 
@@ -147,10 +254,10 @@ Load the file according to your shell's completion rules.
 
 ## Interpret exit status
 
-- Exit `0`: the command completed successfully.
-- Exit `1`: Avanzarr rejected the input, authentication failed, the server returned
-  a non-success status, or local I/O failed.
-- Exit `2`: command-line parsing failed.
+- Exit `0` means the command completed successfully.
+- Exit `1` means Avanzarr rejected the input, authentication failed, Avanza
+  returned an error, or local I/O failed.
+- Exit `2` means command-line parsing failed.
 
 Errors go to standard error. Avanzarr does not print server error bodies because
 they can contain account data.

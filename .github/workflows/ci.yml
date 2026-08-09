@@ -46,6 +46,9 @@ jobs:
       - run: cargo clippy --locked --all-targets ${{ matrix.features }} -- -D warnings
       - run: cargo test --locked --all-targets ${{ matrix.features }}
       - run: cargo build --locked --release ${{ matrix.features }}
+      - name: Check read-only binary isolation
+        if: matrix.mode == 'read-only'
+        run: scripts/check-read-only-binary.sh target/release/avanzarr
 
   minimum-rust:
     name: Rust 1.88

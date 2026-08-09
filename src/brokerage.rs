@@ -4,6 +4,9 @@ use std::{
     sync::Arc,
 };
 
+#[cfg(test)]
+use std::sync::Mutex;
+
 use reqwest::Response;
 use serde_json::{Map, Value, json};
 use tokio::fs::File;
@@ -37,6 +40,54 @@ pub struct BrokerageService {
     public_session: HttpSession,
     authenticated_session: Option<HttpSession>,
     command: &'static str,
+    output: TaskOutput,
+}
+
+enum TaskOutput {
+    Stdout,
+    #[cfg(test)]
+    Buffer(Arc<Mutex<Vec<u8>>>),
+}
+
+impl TaskOutput {
+    fn present(
+        &self,
+        kind: &str,
+        experimental: bool,
+        source: &Value,
+        json_output: bool,
+    ) -> Result<()> {
+        match self {
+            Self::Stdout => present(kind, experimental, source, json_output),
+            #[cfg(test)]
+            Self::Buffer(buffer) => crate::presentation::present_to(
+                &mut *buffer.lock().expect("test output lock is not poisoned"),
+                kind,
+                experimental,
+                source,
+                json_output,
+            ),
+        }
+    }
+
+    async fn stream(&self, response: Response, json_output: bool, kind: &str) -> Result<()> {
+        match self {
+            Self::Stdout => {
+                let mut stdout = tokio::io::stdout();
+                write_event_stream(response, &mut stdout, json_output, kind).await
+            }
+            #[cfg(test)]
+            Self::Buffer(buffer) => {
+                let mut bytes = Vec::new();
+                write_event_stream(response, &mut bytes, json_output, kind).await?;
+                buffer
+                    .lock()
+                    .expect("test output lock is not poisoned")
+                    .extend(bytes);
+                Ok(())
+            }
+        }
+    }
 }
 
 impl BrokerageService {
@@ -46,6 +97,7 @@ impl BrokerageService {
             public_session: HttpSession::empty()?,
             authenticated_session: None,
             command: "",
+            output: TaskOutput::Stdout,
         })
     }
 
@@ -166,6 +218,16 @@ impl BrokerageService {
             )?)
             .await?;
         choose_account(reference, field, &response)
+    }
+
+    fn present(
+        &self,
+        kind: &str,
+        experimental: bool,
+        source: &Value,
+        json_output: bool,
+    ) -> Result<()> {
+        self.output.present(kind, experimental, source, json_output)
     }
 }
 
@@ -783,7 +845,7 @@ async fn run_one(
     let value = service.execute_value(&call).await?;
     #[cfg(feature = "write")]
     validate_mutation_result(operation, &value)?;
-    present(call.kind, true, &value, json_output)
+    service.present(call.kind, true, &value, json_output)
 }
 
 #[cfg(feature = "write")]
@@ -821,7 +883,7 @@ async fn run_workflow<const N: usize>(
     for (name, call) in calls {
         source.insert(name.to_owned(), service.execute_value(&call).await?);
     }
-    present(kind, true, &Value::Object(source), json_output)
+    service.present(kind, true, &Value::Object(source), json_output)
 }
 
 async fn run_transactions(
@@ -971,7 +1033,7 @@ async fn run_contract_note(
     }
     write_download(response, output).await?;
     let bytes = std::fs::metadata(&output_path).map_err(Error::Io)?.len();
-    present(
+    service.present(
         "contract-note",
         false,
         &json!({"path": output_path, "bytes": bytes, "content_type": "application/pdf"}),
@@ -1138,7 +1200,7 @@ async fn delete_stop_loss(
         .execute_value(&service.plan("getStopLossOrders", no_input())?)
         .await?;
     verify_absent(&readback, &rule, &["id", "stoplossOrderId"], &[])?;
-    present(
+    service.present(
         "stop-loss-result",
         true,
         &json!({"deleted": true, "id": rule, "readback": readback}),
@@ -1325,7 +1387,7 @@ async fn delete_saving(
         &["id", "savingId", "monthlySavingId"],
         &["savings", "monthlySavings"],
     )?;
-    present(
+    service.present(
         "monthly-saving-result",
         true,
         &json!({"deleted": true, "id": saving, "readback": readback}),
@@ -1414,8 +1476,10 @@ async fn run_stream(
 ) -> Result<()> {
     let call = service.plan(operation, input)?;
     let response = service.execute_response(&call).await?;
-    let mut stdout = tokio::io::stdout();
-    write_event_stream(response, &mut stdout, json_output, call.kind).await
+    service
+        .output
+        .stream(response, json_output, call.kind)
+        .await
 }
 
 fn stream_parameters(
@@ -1594,7 +1658,9 @@ mod tests {
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
+        task::JoinHandle,
     };
+    use url::Url;
 
     #[test]
     fn instrument_resolution_prefers_exact_names_and_ids() {
@@ -1766,6 +1832,7 @@ mod tests {
             public_session: HttpSession::empty().unwrap(),
             authenticated_session: Some(authenticated),
             command: "",
+            output: TaskOutput::Buffer(Arc::new(Mutex::new(Vec::new()))),
         };
         assert!(
             run_task_with_service(&mut service, Task::Overview, false)
@@ -1773,5 +1840,167 @@ mod tests {
                 .is_err()
         );
         assert!(store.get("test", SecretKind::Session).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn semantic_cli_fixtures_cover_requests_output_downloads_and_streams() {
+        let (origin, request) = fixture_server(
+            "application/json",
+            include_bytes!("../tests/fixtures/overview.json"),
+        )
+        .await;
+        let (mut service, output) = fixture_service(origin, true);
+        let task = crate::cli::task_from_args_for_test(["avanzarr", "overview"]);
+        run_task_with_service(&mut service, task, false)
+            .await
+            .unwrap();
+        let request = String::from_utf8(request.await.unwrap()).unwrap();
+        assert!(
+            request.starts_with("GET /_api/account-overview/overview/categorizedAccounts HTTP/1.1")
+        );
+        let human = captured_output(&output);
+        assert!(human.contains("Long-term ISK"));
+        assert!(human.contains("Available"));
+        assert!(!human.contains("wireOnly"));
+
+        let (origin, request) = fixture_server(
+            "application/json",
+            include_bytes!("../tests/fixtures/overview.json"),
+        )
+        .await;
+        let (mut service, output) = fixture_service(origin, true);
+        let task = crate::cli::task_from_args_for_test(["avanzarr", "overview"]);
+        run_task_with_service(&mut service, task, true)
+            .await
+            .unwrap();
+        let _ = request.await.unwrap();
+        let envelope: Value = serde_json::from_str(&captured_output(&output)).unwrap();
+        assert_eq!(envelope["schema_version"], 1);
+        assert_eq!(envelope["kind"], "overview");
+        assert_eq!(envelope["source"]["accounts"][0]["name"], "Long-term ISK");
+
+        let directory = tempfile::tempdir().unwrap();
+        let destination = directory.path().join("note.pdf");
+        let destination_text = destination.to_string_lossy().into_owned();
+        let (origin, request) = fixture_server(
+            "application/pdf",
+            include_bytes!("../tests/fixtures/response.bin"),
+        )
+        .await;
+        let (mut service, output) = fixture_service(origin, true);
+        let task = crate::cli::task_from_args_for_test([
+            "avanzarr",
+            "contract-notes",
+            "download",
+            "note-7",
+            "--account",
+            "account-url:a-1",
+            "--output",
+            &destination_text,
+        ]);
+        run_task_with_service(&mut service, task, false)
+            .await
+            .unwrap();
+        let request = String::from_utf8(request.await.unwrap()).unwrap();
+        assert!(
+            request.starts_with("GET /_api/contract-notes/documents/a-1/note-7/note.pdf HTTP/1.1")
+        );
+        assert_eq!(
+            std::fs::read(&destination).unwrap(),
+            include_bytes!("../tests/fixtures/response.bin")
+        );
+        assert!(captured_output(&output).contains("Contract note"));
+
+        for json_output in [false, true] {
+            let (origin, request) = fixture_server(
+                "text/event-stream",
+                include_bytes!("../tests/fixtures/response.sse"),
+            )
+            .await;
+            let (mut service, output) = fixture_service(origin, true);
+            let task = crate::cli::task_from_args_for_test([
+                "avanzarr",
+                "streams",
+                "depth",
+                "orderbook:5247",
+            ]);
+            run_task_with_service(&mut service, task, json_output)
+                .await
+                .unwrap();
+            let request = String::from_utf8(request.await.unwrap()).unwrap();
+            assert!(request.starts_with("GET /_push/order-depth-web-push/5247 HTTP/1.1"));
+            let rendered = captured_output(&output);
+            if json_output {
+                let event: Value = serde_json::from_str(rendered.trim()).unwrap();
+                assert_eq!(event["schema_version"], 1);
+                assert_eq!(event["kind"], "order-depth-event");
+                assert_eq!(event["source"]["data"]["value"], 123);
+            } else {
+                assert_eq!(rendered, "[price] {\"value\":123}\n");
+            }
+        }
+    }
+
+    fn fixture_service(
+        origin: Url,
+        authenticated: bool,
+    ) -> (BrokerageService, Arc<Mutex<Vec<u8>>>) {
+        let manager =
+            AuthManager::new("fixture".into(), Arc::new(MemorySecretStore::default())).unwrap();
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let (public_session, authenticated_session) = if authenticated {
+            let mut session = HttpSession::for_test(origin).unwrap();
+            session.set_session_metadata(
+                Some(SecretString::from("fixture-security")),
+                None,
+                None,
+                None,
+            );
+            (HttpSession::empty().unwrap(), Some(session))
+        } else {
+            (HttpSession::for_test(origin).unwrap(), None)
+        };
+        (
+            BrokerageService {
+                manager,
+                public_session,
+                authenticated_session,
+                command: "",
+                output: TaskOutput::Buffer(Arc::clone(&output)),
+            },
+            output,
+        )
+    }
+
+    fn captured_output(output: &Arc<Mutex<Vec<u8>>>) -> String {
+        String::from_utf8(
+            output
+                .lock()
+                .expect("test output lock is not poisoned")
+                .clone(),
+        )
+        .unwrap()
+    }
+
+    async fn fixture_server(
+        content_type: &'static str,
+        body: &'static [u8],
+    ) -> (Url, JoinHandle<Vec<u8>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = vec![0_u8; 16 * 1024];
+            let length = stream.read(&mut request).await.unwrap();
+            request.truncate(length);
+            let headers = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(headers.as_bytes()).await.unwrap();
+            stream.write_all(body).await.unwrap();
+            request
+        });
+        (Url::parse(&format!("http://{address}")).unwrap(), server)
     }
 }

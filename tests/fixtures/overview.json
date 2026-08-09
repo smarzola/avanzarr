@@ -1,0 +1,16 @@
+{
+  "accounts": [
+    {
+      "name": "Long-term ISK",
+      "type": "ISK",
+      "balance": {"value": 1250.5, "unit": "SEK"},
+      "totalValue": {"value": 98765.4, "unit": "SEK"},
+      "buyingPower": {"value": 1250.5, "unit": "SEK"},
+      "status": "OPEN",
+      "urlParameterId": "a-17",
+      "wireOnly": "not part of human output"
+    }
+  ],
+  "categories": [],
+  "loans": []
+}

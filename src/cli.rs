@@ -1199,6 +1199,17 @@ fn task_from_command(command: Command) -> Task {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn task_from_args_for_test<const N: usize>(arguments: [&str; N]) -> Task {
+    let cli = Cli::try_parse_from(arguments).expect("fixture command must parse");
+    match cli.command {
+        Command::Capabilities | Command::Auth(_) | Command::Completions { .. } => {
+            panic!("fixture command must be a brokerage task")
+        }
+        command => task_from_command(command),
+    }
+}
+
 fn order_spec(args: OrderCommonArgs) -> crate::domain::OrderSpec {
     crate::domain::OrderSpec {
         account: args.account,

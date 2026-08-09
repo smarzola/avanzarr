@@ -153,7 +153,7 @@ The goal is complete only when:
 ## Milestones
 
 - [x] Milestone 1: Typed domain service and presentation layer
-- [ ] Milestone 2: Complete semantic CLI in both build modes
+- [x] Milestone 2: Complete semantic CLI in both build modes
 - [ ] Milestone 3: Human-focused documentation and public delivery
 
 ### Checkpoint protocol
@@ -268,6 +268,19 @@ git diff --check
   tests) and `write` (63 library, 6 CLI, and 2 specification tests) builds; and
   `git diff --check`. Deterministic loopback tests made no live Avanza requests.
   The retained adversarial reviewer returned `CLEAN` after three repair rounds.
+- 2026-08-09 — Milestone 2 complete. Removed the public API caller and replaced
+  it with a complete semantic command tree in read-only and `write` builds.
+  Added focused human views for core tasks, a versioned JSON envelope, atomic PDF
+  downloads, incremental human and NDJSON streams, parsed-command loopback
+  fixtures, and a CI check for all 16 mutation names in the read-only release
+  executable. Replaced public instructions for the removed caller with human
+  task examples. Verification: strict all-target Clippy; all-target tests in
+  default (61 library, 6 CLI, and 2 specification tests) and `write` (66 library,
+  6 CLI, and 2 specification tests) builds; both release builds; top-level and
+  nested help inspection; the 16-name read-only binary check; public-doc search;
+  and `git diff --check`. Tests used deterministic fixtures and loopback servers,
+  not live Avanza requests. The retained adversarial reviewer returned `CLEAN`
+  after one repair round.
 
 - 2026-08-09: Created the goal from clean public `main` at
   `9e90700526fe28fd3f5d78a29c1994de86a1c791` and started `feat/human-cli`.

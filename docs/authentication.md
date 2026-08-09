@@ -26,10 +26,10 @@ The configuration command removes the profile's previous session before it saves
 new credentials. This prevents a profile from pairing one identity's credentials
 with another identity's active session.
 
-For an authenticated `api call`, Avanzarr first validates the stored session. If
-the session is missing or expired, it reads the credentials from the OS store,
-generates the current six-digit TOTP code in memory, logs in, verifies the new
-session, and stores it. It does not prompt again after provisioning.
+For an authenticated brokerage command, Avanzarr first validates the stored
+session. If the session is missing or expired, it reads the credentials from the
+OS store, generates the current six-digit TOTP code in memory, logs in, verifies
+the new session, and stores it. It does not prompt again after provisioning.
 
 ## Log in with BankID
 
