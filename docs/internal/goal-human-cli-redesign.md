@@ -1,0 +1,255 @@
+# Goal: Redesign Avanzarr as a human-oriented CLI
+
+Work in `/Users/smarzola/projects/avanzarr`.
+
+Replace the public OpenAPI operation catalogue with a task-oriented brokerage
+CLI. People should be able to inspect a portfolio, find an instrument, review an
+order, or manage a watchlist without knowing Avanza operation IDs, request field
+names, paths, or response shapes. Keep the researched OpenAPI client as an
+internal transport detail.
+
+Source of truth: the user's requirements in the current Codex thread, the pinned
+wire research in `docs/avanza-api.md`, and the machine-readable contract in
+`docs/avanza-api.openapi.yaml`.
+
+Starting branch: `main`. Goal branch: `feat/human-cli`. Base commit:
+`9e90700526fe28fd3f5d78a29c1994de86a1c791`.
+
+## Target state
+
+When this goal is complete:
+
+- The public CLI is organized around brokerage tasks such as accounts,
+  positions, instruments, orders, watchlists, alerts, and savings.
+- `api list`, `api describe`, `api call`, raw request bodies, raw parameter maps,
+  and operation IDs are absent from the CLI and its documentation.
+- Commands accept typed, domain-named arguments. They resolve friendly names
+  when the researched data supports unambiguous resolution and reject ambiguous
+  matches. They never guess an account or instrument.
+- Normal output is concise and readable in a terminal. `--json` provides stable
+  machine-readable output. Downloads and event streams retain explicit binary
+  and streaming behavior.
+- The default build contains only read commands. `--features write` adds the
+  complete researched mutation surface as typed task commands; it does not add a
+  runtime policy engine.
+- BankID, TOTP provisioning and unattended TOTP login, OS-keyring storage,
+  session persistence, and secret redaction keep their existing security
+  properties.
+- Deterministic tests prove semantic operation coverage, help behavior, argument
+  validation, output behavior, and the read/write compile boundary without live
+  Avanza requests.
+- The public GitHub repository contains the finished source and current
+  documentation on `main`. It still publishes no binaries, packages, containers,
+  or GitHub releases.
+
+## Current-state evidence
+
+Verified on 2026-08-09:
+
+- `main` and `origin/main` point to
+  `9e90700526fe28fd3f5d78a29c1994de86a1c791`; the worktree was clean before
+  `feat/human-cli` was created.
+- The public CLI exposes `api list`, `api describe`, and `api call OPERATION`
+  with `--param NAME=VALUE` and `--body FILE`.
+- A default build registers 48 read operations. A write-feature build registers
+  64 operations, including 16 mutations.
+- Authentication is already separate from the generic operation caller and has
+  deterministic tests for BankID, TOTP, keyring storage, sessions, and redaction.
+- The repository has no MCP server or binary publication workflow.
+
+The API is undocumented and can change at any time. Live behavior remains
+unverified until the user separately authorizes testing with an account.
+
+## Constraints and non-goals
+
+- Do not expose arbitrary URLs, methods, paths, headers, cookies, query maps,
+  JSON bodies, or operation IDs through the public CLI.
+- Do not add MCP, an SDK promise, an HTTP server, a daemon, trading strategies,
+  autonomous-system examples, or an agent policy layer.
+- Do not add a mandatory runtime confirmation or write-policy mechanism. The
+  compile-time `write` feature is the requested write boundary.
+- Do not weaken the fixed-origin, redirect, timeout, body-bound, rate-limit,
+  cookie, CSRF, credential-store, or redaction protections.
+- Do not collapse Avanza's distinct account, scrambled-account, encrypted-account,
+  instrument, and orderbook identifiers. Use discovery commands and precise
+  domain terms where friendly resolution is unsafe.
+- Do not make live Avanza requests. Tests may use deterministic fakes and
+  loopback servers only.
+- Do not publish executables, crates, packages, containers, installers, workflow
+  artifacts, or releases.
+- Write documentation in plain English. Apply Orwell's rules: prefer short words,
+  cut needless words, use active voice, and replace jargon when ordinary English
+  works. Apply Google's technical writing guidance: address the reader as “you,”
+  put conditions before actions, use sentence-case headings, and use numbered
+  steps for procedures.
+- Prefer one typed domain service shared by the CLI over request-building logic in
+  command handlers. Keep the OpenAPI registry and transport internal.
+
+## Authorization and decisions
+
+The user authorized local edits, branch creation, commits, and delivery of the
+finished source to the existing public GitHub repository. This goal does not
+authorize live requests, trades, GitHub releases, packages, binaries,
+credentials, destructive actions, or material scope expansion.
+
+Continue through routine implementation decisions using repository evidence.
+Ask only when an ambiguity would materially change behavior, architecture,
+security, or authorization.
+
+Decisions:
+
+- Remove the entire public `api` command group. Do not hide or rename the generic
+  call path.
+- Keep `auth`, `capabilities`, and `completions` as operator commands, but present
+  domain capabilities rather than an API operation catalogue.
+- Use task groups for overview, accounts, positions, portfolio, instruments and
+  market data, orders and stop-loss orders, watchlists, alerts, monthly savings,
+  contract notes, offers and ideas, and event streams.
+- Use a generic human renderer for drift-prone objects and focused views for core
+  workflows. Arrays of flat records render as tables; objects render as labeled
+  fields or sections. `--json` returns the underlying structured value.
+- Treat every researched non-auth operation as either a public semantic command
+  or a documented internal step of a semantic workflow. A checked manifest must
+  prevent silent coverage loss.
+
+## Success criteria
+
+The goal is complete only when:
+
+1. Help output contains no `api` command, operation ID, raw parameter map, or raw
+   request-body option.
+2. A semantic coverage test accounts for all 64 callable non-auth operations and
+   identifies all 16 feature-gated mutations.
+3. The default binary contains no mutation operation names or write command
+   variants; the write build exposes every researched mutation through a typed
+   task command.
+4. Commands use typed enums, dates, integers, decimals, booleans, and repeated
+   values where the contract permits them. Missing, invalid, or ambiguous inputs
+   fail before a mutating request is sent.
+5. Normal output is readable without JSON knowledge. `--json` produces valid JSON
+   for structured commands. Binary downloads use an explicit output path, and SSE
+   commands stream events without buffering the feed.
+6. Authentication commands and storage preserve their current security and
+   unattended TOTP behavior.
+7. Unit and integration tests cover command parsing, request mapping, resolution,
+   human and JSON output, binary and SSE handling, and both build modes without a
+   live request.
+8. README, CLI guide, authentication guide, disclaimer, security policy,
+   contributing guide, and API research describe the present product consistently
+   and follow the required prose rules.
+9. Formatting, strict linting, default and write-feature tests, release builds,
+   OpenAPI lint, documentation checks, retained review, and an independent final
+   audit pass.
+10. The completed source is on public `main`; GitHub CI passes and the repository
+    has no releases, packages, or prebuilt assets.
+
+## Milestones
+
+- [ ] Milestone 1: Typed domain service and presentation layer
+- [ ] Milestone 2: Complete semantic CLI in both build modes
+- [ ] Milestone 3: Human-focused documentation and public delivery
+
+### Checkpoint protocol
+
+At the end of each milestone:
+
+1. Satisfy its acceptance criteria.
+2. Run its verification commands and inspect the results.
+3. Obtain a clean adversarial review from the retained reviewer.
+4. Mark its checkbox `[x]` and add a dated status note with commands and results.
+5. Commit the implementation, tests, documentation, and goal update with a focused
+   Conventional Commit message.
+6. Report the commit hash before starting the next milestone.
+
+If verification fails, leave the milestone unchecked and repair the defect. Do
+not weaken a test or acceptance criterion to make it pass.
+
+## Milestone 1: Typed domain service and presentation layer
+
+Acceptance criteria:
+
+- A typed domain layer maps every researched callable operation to a semantic
+  action or an internal workflow step.
+- Reusable input types validate identifiers, dates, decimals, enums, pagination,
+  and ambiguous friendly-name resolution before transport execution.
+- A presentation layer renders human tables, fields, JSON, downloads, and SSE
+  streams without leaking transport concepts into command handlers.
+- Fixed-origin transport and authentication protections remain unchanged.
+
+Likely touchpoints: `src/service.rs`, new focused modules under `src/`,
+`src/transport.rs`, and unit tests.
+
+Verification:
+
+```bash
+cargo fmt --check
+cargo test --locked --lib
+cargo test --locked --lib --features write
+cargo clippy --locked --lib -- -D warnings
+cargo clippy --locked --lib --features write -- -D warnings
+```
+
+## Milestone 2: Complete semantic CLI in both build modes
+
+Acceptance criteria:
+
+- The top-level command tree covers the complete semantic inventory with typed
+  options and task-oriented names.
+- The public `api` group and its generic caller are removed from parsing, help,
+  completions, code paths, tests, and public documentation.
+- Default and write builds expose the correct read and mutation commands, and the
+  default executable contains no mutation operation names.
+- Fixture-backed integration tests cover parsing, mapping, human output, JSON,
+  binary downloads, and SSE behavior.
+
+Likely touchpoints: `src/cli.rs`, `src/main.rs`, command modules, `tests/cli.rs`,
+and coverage tests.
+
+Verification:
+
+```bash
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo clippy --locked --all-targets --features write -- -D warnings
+cargo test --locked --all-targets
+cargo test --locked --all-targets --features write
+cargo run --locked -- --help
+cargo run --locked --features write -- --help
+```
+
+## Milestone 3: Human-focused documentation and public delivery
+
+Acceptance criteria:
+
+- Public documentation starts with common human tasks, uses the semantic command
+  names, and contains no instructions for the removed API caller.
+- Reference material clearly separates friendly references from Avanza's distinct
+  opaque identifiers and documents human, JSON, binary, and streaming output.
+- Source-only scope, authentication guidance, disclaimer, security policy,
+  licensing, and contribution rules remain accurate and consistent.
+- Full local verification and an independent final audit pass before delivery.
+- The finished branch is integrated into `main`, pushed to GitHub, and verified
+  through the repository view and CI. No release or asset is created.
+
+Likely touchpoints: `README.md`, `docs/cli.md`, `docs/authentication.md`,
+`docs/avanza-api.md`, `DISCLAIMER.md`, `SECURITY.md`, `CONTRIBUTING.md`, and CI
+checks where needed.
+
+Verification:
+
+```bash
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo clippy --locked --all-targets --features write -- -D warnings
+cargo test --locked --all-targets
+cargo test --locked --all-targets --features write
+cargo build --locked --release
+cargo build --locked --release --features write
+npx --yes @redocly/cli@2.46.0 lint --config redocly.yaml docs/avanza-api.openapi.yaml
+git diff --check
+```
+
+## Progress log
+
+- 2026-08-09: Created the goal from clean public `main` at
+  `9e90700526fe28fd3f5d78a29c1994de86a1c791` and started `feat/human-cli`.
