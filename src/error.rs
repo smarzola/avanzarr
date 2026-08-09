@@ -18,6 +18,8 @@ pub enum Error {
     InvalidInput(String),
     #[error("invalid server response: {0}")]
     InvalidResponse(String),
+    #[error("I/O operation failed")]
+    Io(#[source] std::io::Error),
     #[error("operation {0:?} is not available in this build")]
     OperationUnavailable(String),
     #[error("request failed")]

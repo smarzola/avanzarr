@@ -143,7 +143,7 @@ The goal is complete only when:
 ## Milestones
 
 - [x] Milestone 1: Secure session and fixed-operation core
-- [ ] Milestone 2: Complete read-only and write-enabled CLI
+- [x] Milestone 2: Complete read-only and write-enabled CLI
 - [ ] Milestone 3: Public research documentation and source-only CI
 
 ### Checkpoint protocol
@@ -217,7 +217,14 @@ cargo run --locked -- api list
 cargo run --locked --features write -- api list
 ```
 
-Status: Not started.
+Status: Complete on 2026-08-09. The locked all-target test matrix passed with
+34 default library tests, 6 default CLI tests, and 2 contract tests; the write
+build passed 35 library tests, 6 CLI tests, and 2 contract tests. Strict
+all-target/all-feature clippy, formatting, and `git diff --check` passed. The CLI
+reported 48 default operations with no mutations and 64 write-build operations
+with 16 mutations. In review round one, credential replacement, empty responses,
+atomic output, and final TOTP verification were repaired. Round two returned
+`CLEAN`.
 
 ## Milestone 3: Public research documentation and source-only CI
 

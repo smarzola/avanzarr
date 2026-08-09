@@ -1,0 +1,3 @@
+event: price
+data: {"value":123}
+

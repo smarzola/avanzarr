@@ -222,6 +222,7 @@ impl AuthManager {
     }
 
     pub fn store_credentials(&self, credentials: &Credentials) -> Result<()> {
+        self.store.delete(&self.profile, SecretKind::Session)?;
         self.store.set(
             &self.profile,
             SecretKind::Credentials,
@@ -242,13 +243,29 @@ impl AuthManager {
     }
 
     pub fn remove(&self) -> Result<()> {
-        self.store.delete(&self.profile, SecretKind::Session)?;
+        self.remove_session()?;
         self.store.delete(&self.profile, SecretKind::Credentials)
+    }
+
+    pub fn remove_session(&self) -> Result<()> {
+        self.store.delete(&self.profile, SecretKind::Session)
     }
 
     pub fn persist_session(&self, session: &HttpSession) -> Result<()> {
         let value = session.stored()?.encode()?;
         self.store.set(&self.profile, SecretKind::Session, &value)
+    }
+
+    pub fn persist_verified_session(
+        &self,
+        session: &HttpSession,
+        status: &SessionStatus,
+    ) -> Result<()> {
+        if !status.logged_in {
+            self.remove_session()?;
+            return Err(Error::Authentication);
+        }
+        self.persist_session(session)
     }
 
     pub fn load_session(&self) -> Result<Option<HttpSession>> {
@@ -273,8 +290,22 @@ impl AuthManager {
         let Some(value) = self.store.get(&self.profile, SecretKind::Session)? else {
             return Ok(None);
         };
-        let stored = StoredSession::decode(&value)?;
-        let mut session = S::restore_session(&stored)?;
+        let stored = match StoredSession::decode(&value) {
+            Ok(stored) => stored,
+            Err(Error::SessionInvalid) => {
+                self.store.delete(&self.profile, SecretKind::Session)?;
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        let mut session = match S::restore_session(&stored) {
+            Ok(session) => session,
+            Err(Error::SessionInvalid) => {
+                self.store.delete(&self.profile, SecretKind::Session)?;
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
         match session.session_status().await {
             Ok(status) if status.logged_in => Ok(Some(session)),
             Ok(_) | Err(Error::Api(401 | 403) | Error::SessionInvalid) => {
@@ -884,9 +915,9 @@ mod tests {
     #[tokio::test]
     async fn manager_reauthenticates_and_persists_a_complete_session() {
         let store = Arc::new(MemorySecretStore::default());
-        store_fake_session(store.as_ref(), "stale-cookie");
         let manager = AuthManager::new("personal".into(), store.clone()).unwrap();
         manager.store_credentials(&credentials()).unwrap();
+        store_fake_session(store.as_ref(), "stale-cookie");
 
         let session = manager
             .totp_session_as::<FakeManagedSession, FixedCode>(&FixedCode)
@@ -899,6 +930,71 @@ mod tests {
         let stored = StoredSession::decode(&encoded).unwrap();
         assert_eq!(stored.cookies.expose_secret(), "fresh-cookie");
         assert_eq!(stored.security_token.unwrap().expose_secret(), "csrf");
+    }
+
+    #[test]
+    fn replacing_credentials_invalidates_the_previous_session_first() {
+        let store = Arc::new(MemorySecretStore::default());
+        store_fake_session(store.as_ref(), "valid-cookie");
+        let manager = AuthManager::new("personal".into(), store.clone()).unwrap();
+        manager.store_credentials(&credentials()).unwrap();
+        assert!(
+            store
+                .get("personal", SecretKind::Session)
+                .unwrap()
+                .is_none()
+        );
+        assert!(manager.credentials_configured().unwrap());
+    }
+
+    #[test]
+    fn logged_out_final_verification_discards_the_session() {
+        let store = Arc::new(MemorySecretStore::default());
+        store_fake_session(store.as_ref(), "valid-cookie");
+        let manager = AuthManager::new("personal".into(), store.clone()).unwrap();
+        let session = HttpSession::empty().unwrap();
+        let status = SessionStatus {
+            logged_in: false,
+            greeting_name: None,
+        };
+        assert!(matches!(
+            manager.persist_verified_session(&session, &status),
+            Err(Error::Authentication)
+        ));
+        assert!(
+            store
+                .get("personal", SecretKind::Session)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn manager_replaces_a_corrupt_stored_session() {
+        let store = Arc::new(MemorySecretStore::default());
+        let manager = AuthManager::new("personal".into(), store.clone()).unwrap();
+        manager.store_credentials(&credentials()).unwrap();
+        store
+            .set(
+                "personal",
+                SecretKind::Session,
+                &SecretString::from("not-json".to_owned()),
+            )
+            .unwrap();
+
+        let session = manager
+            .totp_session_as::<FakeManagedSession, FixedCode>(&FixedCode)
+            .await
+            .unwrap();
+        assert_eq!(session.cookie, "fresh-cookie");
+        let encoded = store.get("personal", SecretKind::Session).unwrap().unwrap();
+        assert_eq!(
+            StoredSession::decode(&encoded)
+                .unwrap()
+                .cookies
+                .expose_secret(),
+            "fresh-cookie"
+        );
     }
 
     #[tokio::test]
