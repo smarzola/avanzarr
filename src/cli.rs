@@ -334,7 +334,7 @@ async fn bankid_login(profile: &str, manager: &AuthManager) -> Result<()> {
             BankIdState::Complete => {
                 let index = select_login(&collected)?;
                 let status = session.bankid_select_login(&collected, index).await?;
-                manager.persist_session(&session)?;
+                manager.replace_with_bankid_session(&session)?;
                 return print_json(&json!({
                     "loggedIn": status.logged_in,
                     "greetingName": status.greeting_name,

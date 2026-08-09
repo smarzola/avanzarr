@@ -387,6 +387,7 @@ impl HttpSession {
         body: Option<&Value>,
     ) -> Result<Response> {
         let url = self.relative_url(path)?;
+        let body = body.map(serialize_body).transpose()?;
         let mut request = self
             .client
             .request(reqwest_method(method), url)
@@ -396,7 +397,7 @@ impl HttpSession {
             .header(REFERER, self.origin.as_str())
             .timeout(Duration::from_secs(30));
         if let Some(body) = body {
-            request = request.header(CONTENT_TYPE, "application/json").json(body);
+            request = request.header(CONTENT_TYPE, "application/json").body(body);
         }
         self.rate_limiter.wait().await;
         request.send().await.map_err(Error::Request)
@@ -683,6 +684,14 @@ mod tests {
         );
         let oversized = Value::String("x".repeat(MAX_REQUEST_BODY_BYTES - 1));
         assert!(serialize_body(&oversized).is_err());
+    }
+
+    #[tokio::test]
+    async fn authentication_request_bodies_use_the_same_limit() {
+        let session = HttpSession::for_test(Url::parse("http://127.0.0.1:1").unwrap()).unwrap();
+        let oversized = Value::String("x".repeat(MAX_REQUEST_BODY_BYTES - 1));
+        let result = session.auth_json(Method::Post, "/", Some(&oversized)).await;
+        assert!(matches!(result, Err(Error::InvalidInput(_))));
     }
 
     #[test]

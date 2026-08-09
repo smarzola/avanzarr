@@ -269,6 +269,15 @@ secrets. Only then fast-forward `main`, create the public GitHub repository, pus
 `main`, and verify repository metadata and GitHub Actions. Do not create a GitHub
 release or upload an executable.
 
+Final audit status on 2026-08-09: `CLEAN` after two repair rounds. The fresh
+auditor required BankID sessions to remove older TOTP identity material, bounded
+authentication request bodies, a committed-tree whitespace check, and loopback
+origins in regression tests. After repair, the full locked matrix passed with 39
+default library tests, 6 CLI tests, and 2 contract tests; the write build passed
+40 library tests, 6 CLI tests, and 2 contract tests. Strict default and write
+clippy, Rust 1.88 checks, formatting, the pinned-range whitespace check, and the
+targeted audit regression tests passed. Publication remains pending.
+
 ## Resume protocol
 
 Read this file, repository instructions, `git status`, status notes, and recent

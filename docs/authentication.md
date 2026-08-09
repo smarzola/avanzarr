@@ -47,6 +47,11 @@ The CLI polls the documented collection route for up to five minutes. It can
 restart the QR flow once after a failed transaction. It then selects the login,
 primes the trading session, verifies `loggedIn`, and stores the session.
 
+After a successful BankID login, Avanzarr deletes any TOTP credentials stored in
+that profile. This prevents unattended TOTP reauthentication from switching the
+profile to a different identity. Run `auth totp configure` again if you want the
+profile to use TOTP after the BankID session expires.
+
 Avanzarr never treats BankID as a non-interactive login method.
 
 ## Inspect or remove a profile

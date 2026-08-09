@@ -256,6 +256,13 @@ impl AuthManager {
         self.store.set(&self.profile, SecretKind::Session, &value)
     }
 
+    pub fn replace_with_bankid_session(&self, session: &HttpSession) -> Result<()> {
+        let value = session.stored()?.encode()?;
+        self.store.delete(&self.profile, SecretKind::Credentials)?;
+        self.store.delete(&self.profile, SecretKind::Session)?;
+        self.store.set(&self.profile, SecretKind::Session, &value)
+    }
+
     pub fn persist_verified_session(
         &self,
         session: &HttpSession,
@@ -886,6 +893,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn oversized_totp_credentials_fail_before_network() {
+        let username = "u".repeat(crate::transport::MAX_REQUEST_BODY_BYTES);
+        let credentials = Credentials::new(&username, "password", "JBSWY3DPEHPK3PXP").unwrap();
+        let mut session =
+            HttpSession::for_test(url::Url::parse("http://127.0.0.1:1").unwrap()).unwrap();
+
+        let result = session.start_totp(&credentials).await;
+
+        assert!(matches!(result, Err(Error::InvalidInput(_))));
+    }
+
+    #[tokio::test]
     async fn logged_out_verification_fails_closed() {
         let mut api = FakeApi {
             direct: false,
@@ -1120,6 +1139,31 @@ mod tests {
         manager.remove().unwrap();
         assert!(!manager.credentials_configured().unwrap());
         assert!(!manager.session_configured().unwrap());
+    }
+
+    #[test]
+    fn bankid_session_replaces_totp_identity_material() {
+        let store = Arc::new(MemorySecretStore::default());
+        let manager = AuthManager::new("personal".into(), store.clone()).unwrap();
+        manager.store_credentials(&credentials()).unwrap();
+        store_fake_session(store.as_ref(), "old-cookie");
+
+        let session =
+            HttpSession::for_test(url::Url::parse("https://www.avanza.se").unwrap()).unwrap();
+        manager.replace_with_bankid_session(&session).unwrap();
+
+        assert!(
+            store
+                .get("personal", SecretKind::Credentials)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            store
+                .get("personal", SecretKind::Session)
+                .unwrap()
+                .is_some()
+        );
     }
 
     #[test]

@@ -22,7 +22,10 @@ jobs:
           node-version: 22
       - run: cargo fmt --check
       - run: npx --yes @redocly/cli@2.46.0 lint --config redocly.yaml docs/avanza-api.openapi.yaml
-      - run: git diff --check
+      - name: Check tracked whitespace
+        run: |
+          empty_tree=$(git hash-object -t tree -w /dev/null)
+          git diff --check "$empty_tree" HEAD
 
   rust:
     name: Rust (${{ matrix.mode }})
